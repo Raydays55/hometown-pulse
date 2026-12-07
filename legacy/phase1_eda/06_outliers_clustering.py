@@ -61,10 +61,10 @@ K_RANGE = range(3, 8)   # k=2 tends to split only 'has voids' vs 'no voids' — 
 
 # Chart style (same palette as notebook 05)
 INK, INK_2, GRID, AXIS, SURFACE = "#0b0b0b", "#52514e", "#e1e0d9", "#c3c2b7", "#fcfcfb"
-APPLEBEES_RED, BRAND_BLUE, BRAND_GOLD, LEAF_GREEN = "#C8102E", "#1F6AA5", "#D99A1E", "#4E8A2E"   # Applebee's-inspired
-SERIES = [APPLEBEES_RED, BRAND_BLUE, BRAND_GOLD, LEAF_GREEN]
-NEUTRAL, CRITICAL = "#c3c2b7", APPLEBEES_RED
-# Diverging: blue (below average) ← neutral gray → Applebee's red (above average)
+BRAND_RED, BRAND_BLUE, BRAND_GOLD, LEAF_GREEN = "#C8102E", "#1F6AA5", "#D99A1E", "#4E8A2E"   # Brand-inspired
+SERIES = [BRAND_RED, BRAND_BLUE, BRAND_GOLD, LEAF_GREEN]
+NEUTRAL, CRITICAL = "#c3c2b7", BRAND_RED
+# Diverging: blue (below average) ← neutral gray → brand red (above average)
 DIVERGING = LinearSegmentedColormap.from_list("div", ["#174E7A", "#6A9CC8", "#F0EFEC", "#E77C8C", "#A30D26"])
 mpl.rcParams.update({
     "figure.facecolor": SURFACE, "axes.facecolor": SURFACE, "savefig.facecolor": SURFACE, "font.size": 11,

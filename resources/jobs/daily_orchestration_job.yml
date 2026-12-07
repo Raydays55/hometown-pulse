@@ -14,7 +14,7 @@ resources:
     daily_orchestration_job:
       name: applebees_daily_orchestration
       description: >
-        Applebee's fraud detection: refresh the Lakeflow pipeline (bronze → silver → gold, incl. the 13 red flags per
+        RMH restaurant fraud detection: refresh the Lakeflow pipeline (bronze → silver → gold, incl. the 13 red flags per
         check and the server / store tiers), run the data-quality gate, then rebuild the audit queue, the Random Forest
         expected discount (signal D6), the watch list (who is likely to become high-risk in the next 4 weeks), the
         review list that combines the three methods and the action queue (review / fix control / watch), plus the

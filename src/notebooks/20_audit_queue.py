@@ -2,7 +2,7 @@
 # MAGIC %md
 # MAGIC # 20 · Audit queue — DECISION TABLE #1: "Whose checks should be audited this period?"
 # MAGIC
-# MAGIC **User:** Sun Holdings BI team → Applebee's audit / operations.
+# MAGIC **User:** Sun Holdings BI team → RMH audit / operations.
 # MAGIC **Output:**
 # MAGIC - `gold_audit_queue`: one row per server: rank, risk level, behavior profile and **plain-English reasons**.
 # MAGIC   `in_audit_queue = true` for the top N (parameter `top_n`).

@@ -1,4 +1,4 @@
--- AI/BI dashboard "Applebee's Loss Prevention: Red Flags" — dataset queries.
+-- AI/BI dashboard "Hometown Pulse: Red Flags" — dataset queries.
 -- In the dashboard editor: Data → Create from SQL → paste one query per dataset, named as below.
 -- All read the production schema (workspace.applebees_prod). Employees appear by ID only.
 

@@ -63,7 +63,7 @@ flags (not by the forest) still give **1.41x** the forest's normal discount for 
 | **Least privilege** | schema grants in `databricks.yml` | Teammates read data without admin rights |
 | **Single source of truth** | `src/common` (`discount_rules`, `signal_rules`, `risk`, `expected_discount`, `review_priority`, `silver_keys`) used by pipeline, notebooks and tests | Business rules cannot drift between code paths; the same SQL text runs in Databricks and in DuckDB unit tests |
 | **Model tracking** | MLflow in `40_expected_discount.py` | Parameters, metrics and the model of every forest run are kept and comparable |
-| **CI** | GitHub Actions on every push | 82 unit tests on every push; `bundle validate` also runs there once the workspace secrets are set (`docs/github_setup.md`) |
+| **CI** | GitHub Actions on every push | 113 unit tests on every push; `bundle validate` also runs there once the workspace secrets are set (`docs/github_setup.md`) |
 
 ## Free Edition constraints respected
 - Serverless only.

@@ -1,0 +1,29 @@
+schema_version = 1
+
+[agent]
+framework = "langgraph"
+server = "agentbricks"
+deployment_name = "hp-sentinel"
+
+[tracing]
+experiment_name = "/Shared/agentbricks_traces/hp-sentinel"
+[[tools]]
+id = "shift_outlook"
+auth = "user"
+source = {kind = "uc_function", function = "workspace.applebees_prod.shift_outlook"}
+[[tools]]
+id = "check_before_close"
+auth = "user"
+source = {kind = "uc_function", function = "workspace.applebees_prod.check_before_close"}
+[[tools]]
+id = "hometown_pulse_copilot"
+auth = "user"
+source = {kind = "genie_agent", space_id = "<your-genie-space-id>"}
+[[tools]]
+id = "why_flagged"
+auth = "user"
+source = {kind = "uc_function", function = "workspace.applebees_prod.why_flagged"}
+[[tools]]
+id = "audit_brief"
+auth = "user"
+source = {kind = "uc_function", function = "workspace.applebees_prod.audit_brief"}

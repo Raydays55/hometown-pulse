@@ -7,7 +7,7 @@ renamed or removed without notice.
 ## Decision table #1 — `gold_audit_queue` (one row per server with ≥ 30 checks)
 | Column | Type | Meaning |
 |---|---|---|
-| `brand` | string | Brand code from the source folder (`rmh` = RMH Applebee's) |
+| `brand` | string | Brand code from the source folder (`rmh` = RMH restaurants) |
 | `scored_at` · `period_start` · `period_end` | timestamp · date · date | When the queue was built and which business days it covers |
 | `model_version` | string | Scoring method version |
 | `audit_rank` | int | 1 = audit first |

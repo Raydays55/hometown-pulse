@@ -1,4 +1,4 @@
-# EDA Guide — Applebee's AI-Powered Fraud Detection (Databricks Free Edition)
+# EDA Guide — AI-Powered Restaurant Fraud Detection (Databricks Free Edition)
 
 Team guide for the **Week 4 EDA presentation**. It explains *what* we build, *why*, and *exactly how* to run it.
 
@@ -245,7 +245,7 @@ Use these numbers on the slides (chart number in brackets; PNGs in `charts_final
 
 | # | Slide | Content / chart |
 |---|---|---|
-| 1 | Title | Team, challenge: *Applebee's AI-Powered Fraud Detection* |
+| 1 | Title | Team, challenge: *AI-Powered Restaurant Fraud Detection* |
 | 2 | Business question | Detect suspicious discount & tip patterns across 127 locations; EDA goal = find signals + data readiness |
 | 3 | Data & architecture | Dataset facts (115 days, ~2M checks, nested JSON) + medallion diagram + Job DAG screenshot |
 | 4 | Data quality | `dq_results` summary table + top issues & how we handled them (section 1 table) |

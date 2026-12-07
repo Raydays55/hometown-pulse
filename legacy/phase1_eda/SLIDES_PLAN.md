@@ -1,4 +1,4 @@
-# Slide plan — EDA presentation (Applebee's AI-Powered Fraud Detection)
+# Slide plan — EDA presentation (AI-Powered Fraud Detection)
 
 **Story (say it in the intro, repeat it in the close):**
 > *Can we trust the evidence? → What does normal look like? → Where does money leak? → Who stands out — fairly?*
@@ -6,14 +6,14 @@
 **Rules for every slide**
 - The **title is the insight** (a full sentence), not a topic. ✅ "60% of discount dollars are decided by staff" ❌ "Discounts".
 - One idea per slide, one or two charts max, big numbers. Charts are in `charts_final/`, the diagram in `slides_assets/`.
-- Use Applebee's red for emphasis only; keep backgrounds white/light.
+- Use the brand red for emphasis only; keep backgrounds white/light.
 - Speak about the business first, the technique second.
 - ~45–60 s per slide → 15 slides ≈ 12–14 min. Cut slides 9 or 12 if your slot is 10 min; move them to the appendix.
 
 ---
 
 ### 1 · Title
-- **Finding the leaks: exploratory analysis for AI-powered fraud detection at RMH Applebee's**
+- **Finding the leaks: exploratory analysis for AI-powered fraud detection at RMH restaurants**
 - Team names · ITESM × Sun Holdings · Phase 1 — EDA
 
 ### 2 · The question we're answering

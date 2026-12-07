@@ -16,10 +16,11 @@ servers and checks to review, with the reason for each**:
 | **13 red flags + 1 model signal** | Visible rules on every check, in 4 families (discounts, voids, payments and tips, check handling), each with a severe level where it matters | `mv_check_flags` · [signal catalog](docs/signal_catalog.md) |
 | **Fair comparison** | Each server is compared with the **other servers of their own store**; each store with the chain | `mv_server_flags` · `mv_store_flags` |
 | **Random Forest** | Learns the *normal* discount for each check's situation (store, weekday, hour, channel, party size, bill), never who served it; SHAP explains why | `gold_rf_*` · [notebook 40](src/notebooks/40_expected_discount.py) |
-| **Dashboard + alert** | Store → server → check, in 5 pages; an email when a store has control failures or a red-flag spike | [dashboards/](dashboards/) · [alerts/](alerts/) |
+| **Dashboard + alert** | Diagnosis → this week → store, server, check → proof, in 4 pages; an email when a store has control failures or a red-flag spike | [dashboards/](dashboards/) · [alerts/](alerts/) |
 | **Genie Agent** | Plain-English questions answered with the rows behind them; an audit brief in ~2 minutes | [genie/](genie/GENIE_AGENT.md) |
 | **Review list** | One answer to "who first?": servers ordered by how many of 3 different methods flag them (red flags, Phase 2 audit queue, Random Forest). **8 servers: all three agree** | `gold_review_priority` |
 | **Stratified audit sample** | 60 checks across 13 groups for the BI team to review, so the flags can be validated without fraud labels | `mv_audit_sample` |
+| **Sentinel (before it happens)** | An Agent Bricks agent that forecasts tomorrow's riskiest shifts, each with one preventive action and its owner, and checks an open check before it closes (STOP / CAUTION / OK). Backtested on 4 unseen weeks: its top 10% of shifts held **100% of self-approvals** (vs 46% for the busiest shifts). A daily 6 am alert sends the shifts to watch | [agent/](agent/README.md) |
 
 > Every result is a **lead for review, never proof of fraud**. Employees are identified by ID only.
 
@@ -78,8 +79,9 @@ resources/pipelines/lakeflow_pipeline.yml    the pipeline: serverless, source fi
 src/transformations/bronze|silver|gold/      one file per table (st_* streaming tables, mv_* materialized views)
 src/notebooks/                               job tasks: 10 quality gate · 20 audit queue · 40 Random Forest · 50 review list · 30 charts
 src/common/                                  business rules: discount_rules · signal_rules · expected_discount · review_priority · risk
-tests/                                       unit tests for every rule (82, run on every push)
+tests/                                       unit tests for every rule (113, run on every push)
 dashboards/ · alerts/ · genie/               dashboard queries + layout · store alert · Genie Agent functions + guide
+agent/                                       Sentinel: prevention functions, backtest, morning alert, Agent Bricks project + deploy guide
 docs/                                        architecture, signal catalog, data dictionary, quality, runbook, decisions
 legacy/phase1_eda/                           Phase 1 exploratory notebooks (traceability)
 ```

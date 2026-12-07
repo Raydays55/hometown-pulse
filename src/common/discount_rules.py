@@ -10,7 +10,7 @@ the `brand` bundle setting). Onboarding a brand = adding its table here; the cod
 """
 import re
 
-# RMH (Applebee's). Order matters: the first matching rule wins.
+# RMH. Order matters: the first matching rule wins.
 RULES = [
     {
         "category": "EMPLOYEE_MEAL",
@@ -57,7 +57,7 @@ GUEST_COMP_CATEGORIES = ("MANAGER_COMP", "SERVICE_RECOVERY")
 
 
 def normalize(name):
-    """POS names come with stray spaces and mixed case ("Club Applebee's Free Appetizer  ")."""
+    """POS names come with stray spaces and mixed case ("  Loyalty Free Appetizer  ")."""
     return (name or "").strip().upper()
 
 

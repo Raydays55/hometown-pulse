@@ -39,14 +39,14 @@ import matplotlib.dates as mdates
 from matplotlib.colors import LinearSegmentedColormap, LogNorm
 from matplotlib.ticker import PercentFormatter, FuncFormatter
 
-# Applebee's-inspired palette (brand red + apple-leaf green), validated for colorblind safety in this order.
+# Brand-inspired palette (brand red + apple-leaf green), validated for colorblind safety in this order.
 # Red and green are never adjacent. Categorical slots are used in fixed order; never cycled.
 INK, INK_2, MUTED = "#0b0b0b", "#52514e", "#8a8984"
 GRID, AXIS, SURFACE = "#e1e0d9", "#c3c2b7", "#fcfcfb"
-APPLEBEES_RED, BRAND_BLUE, BRAND_GOLD, LEAF_GREEN = "#C8102E", "#1F6AA5", "#D99A1E", "#4E8A2E"
-SERIES = [APPLEBEES_RED, BRAND_BLUE, BRAND_GOLD, LEAF_GREEN]
+BRAND_RED, BRAND_BLUE, BRAND_GOLD, LEAF_GREEN = "#C8102E", "#1F6AA5", "#D99A1E", "#4E8A2E"
+SERIES = [BRAND_RED, BRAND_BLUE, BRAND_GOLD, LEAF_GREEN]
 NEUTRAL = "#c3c2b7"          # de-emphasized marks ("everyone else")
-CRITICAL = APPLEBEES_RED     # flagged / outlier — always paired with a text label or legend
+CRITICAL = BRAND_RED     # flagged / outlier — always paired with a text label or legend
 SEQ_RAMP = ["#FCE4E7", "#F6BCC4", "#EE8E9C", "#E05A6E", "#C8102E", "#9B0C24", "#66071A"]   # light → dark red
 SEQ_CMAP = LinearSegmentedColormap.from_list("applebees_reds", SEQ_RAMP)
 

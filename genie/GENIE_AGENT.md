@@ -27,7 +27,7 @@ tables and the 2 read-only functions in [`functions.sql`](functions.sql). Replac
    `workspace.applebees_prod`).
 2. Sidebar → **Genie Agents** → **New** (or open the empty "New Agent" from Oct 29 and rename it). Title:
    `Hometown Pulse Copilot`. Warehouse: Serverless Starter.
-   Description: `Ask which stores, servers and checks to review, and why. Data: RMH Applebee's, Apr 28 – Aug 20, 2026.`
+   Description: `Ask which stores, servers and checks to review, and why. Data: RMH restaurants, Apr 28 – Aug 20, 2026.`
 3. **Data** (fewer, well-described tables give better answers), all from `workspace.applebees_prod`:
    `mv_store_flags`, `mv_server_flags`, `mv_check_flags`, `mv_signal_catalog`, `mv_flag_weekly`,
    `gold_rf_server_scores`, `gold_rf_check_scores`, `mv_dim_location`, `mv_audit_sample`, `gold_review_priority`,
@@ -40,7 +40,7 @@ tables and the 2 read-only functions in [`functions.sql`](functions.sql). Replac
 ## 2 · Instructions (paste as text)
 
 ```
-You are a loss-prevention analyst for the Sun Holdings BI team, covering RMH (an Applebee's franchisee).
+You are a loss-prevention analyst for the Sun Holdings BI team, covering RMH (a casual-dining franchisee).
 Data: 127 stores, 2.14M checks, April 28 to August 20, 2026.
 
 What the tables mean

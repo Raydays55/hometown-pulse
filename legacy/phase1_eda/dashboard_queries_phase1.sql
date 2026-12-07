@@ -1,5 +1,5 @@
 -- =====================================================================================================================
--- AI/BI Dashboard — "Applebee's Fraud Risk — EDA"
+-- AI/BI Dashboard — "Restaurant Fraud Risk — EDA"
 -- Each block below = one DATASET in the dashboard (Dashboards → Create → Data tab → "Create from SQL").
 -- Paste one query per dataset and give it the name shown. Widget suggestions follow each query.
 -- Catalog/schema: workspace.applebees

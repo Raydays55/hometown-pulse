@@ -1,4 +1,4 @@
-# Dashboard layout: "Applebee's Loss Prevention: Red Flags"
+# Dashboard layout: "Hometown Pulse: Red Flags"
 
 Built in the AI/BI dashboard editor from the 21 datasets in [`datasets.sql`](datasets.sql), then exported here as
 `applebees_red_flags.lvdash.json`. One question per page, the way the BI team works: **where** (stores) → **who**
@@ -7,11 +7,11 @@ Built in the AI/BI dashboard editor from the 21 datasets in [`datasets.sql`](dat
 Style: one accent color for RED, amber for AMBER, grey for the rest; no 3D, no pie charts; every number labeled in
 plain words; money in $ with no decimals.
 
-## Theme: Applebee's-inspired, color-blind checked
+## Theme: brand-inspired, color-blind checked
 
 Set it once: **dashboard Settings → Theme → Customize** (if your editor names it differently, look for *Theme* or
 *Appearance* in the dashboard settings). Colors inspired by the brand, not its logo: the dashboard is our product for
-the BI team, not an official Applebee's page, so no logo.
+the BI team, not an official brand page, so no logo.
 
 | Where | Color | Why |
 |---|---|---|
@@ -19,14 +19,14 @@ the BI team, not an official Applebee's page, so no logo.
 | Widget background | `#FFFFFF` | Charts read best on white |
 | Widget border | `#E8E0D5` | Hairline, barely visible |
 | Titles and text | `#2B2B2B` charcoal | Strong contrast; never colored text |
-| Selection / highlight | `#C8102E` Applebee's red | The brand color, used for one job |
+| Selection / highlight | `#C8102E` brand red | The brand color, used for one job |
 
 **Tier colors (status), the same on every page.** Set them per widget: *Color → by `flag_tier` → assign a color
 to each value*.
 
 | Tier | Color |
 |---|---|
-| RED | `#C8102E` Applebee's red |
+| RED | `#C8102E` brand red |
 | AMBER | `#F2B705` gold |
 | GREEN | `#2E7D32` deep green |
 | NOT_RANKED | `#BDBDBD` gray |
@@ -35,7 +35,7 @@ to each value*.
 `DISCOUNTS` `#1F4E9C` navy · `VOIDS` `#00897B` teal · `PAYMENTS_TIPS` `#9887EF` lavender · `CHECK_HANDLING` `#EE7FAC` pink.
 
 Rules that keep it readable (checked with a color-blind validator):
-1. **Red stays for RED.** Applebee's red means "review this" and nothing else: no red bars for ordinary measures.
+1. **Red stays for RED.** The brand red means "review this" and nothing else: no red bars for ordinary measures.
    Single-measure bars use navy `#1F4E9C`.
 2. **A tier is never shown by color alone.** Keep the `flag_tier` text in tables and labels: red and green look
    alike to about 1 in 12 men. The family colors pass the color-blind test as a set.

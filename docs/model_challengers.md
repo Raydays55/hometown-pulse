@@ -88,6 +88,6 @@ $22K–$40K)**. FIX CONTROL $26.9K ($18.4K–$31.3K) · REVIEW $2.9K ($2.1K–$3
   detection and peer group analysis; ADBench (2022): no single unsupervised detector wins everywhere.
 
 ## How to reproduce
-The experiment scripts and the pulled data stay local, because the data holds employee IDs (`Databricks_Applebee's/experiments/`).
+The experiment scripts and the pulled data stay local, because the data holds employee IDs (in the team's local experiments folder).
 They reuse the repo's own functions (`watch_list.fit_model`, `rows_sql`, `server_flags_sql`, `expected_discount.fit`,
 `server_scores`), so a test runs exactly what production runs.

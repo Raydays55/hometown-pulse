@@ -1,4 +1,4 @@
-# Declarative Automation Bundle (formerly "Databricks Asset Bundle") for the Applebee's fraud-detection pipeline.
+# Declarative Automation Bundle (formerly "Databricks Asset Bundle") for the RMH restaurant fraud-detection pipeline.
 # One command deploys everything defined here: the schema, the Lakeflow pipeline and the orchestration job.
 #   databricks bundle validate            # check the configuration
 #   databricks bundle deploy -t dev       # deploy a personal development copy (1-week data sample)
@@ -52,7 +52,7 @@ resources:
     applebees:
       catalog_name: ${var.catalog}
       name: ${var.schema}
-      comment: "Applebee's (RMH) fraud detection: Lakeflow pipeline tables (bronze, silver, gold) and decision tables."
+      comment: "RMH restaurant fraud detection: Lakeflow pipeline tables (bronze, silver, gold) and decision tables."
       grants:
         - principal: ${var.teammate}
           privileges: [USE_SCHEMA, SELECT]

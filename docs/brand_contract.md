@@ -1,6 +1,6 @@
 # Brand contract: what a new brand needs
 
-The pipeline was built on RMH (Applebee's) data, but nothing in the code is tied to one brand: the brand is a setting,
+The pipeline was built on RMH restaurant data, but nothing in the code is tied to one brand: the brand is a setting,
 it is part of every table and every check key, and brand-specific rules live in one place. This page says what a new
 brand (for example, Taco Bueno) must deliver and which settings change. **Same code, new settings.**
 

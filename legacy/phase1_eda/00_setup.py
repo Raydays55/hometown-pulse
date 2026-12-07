@@ -1,6 +1,6 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC # 00 · Setup — Applebee's Fraud Detection (RMH)
+# MAGIC # 00 · Setup — RMH Restaurant Fraud Detection
 # MAGIC
 # MAGIC Shared configuration for every notebook. Other notebooks load it with `%run ./00_setup`, so all of them use the
 # MAGIC same catalog, schema, paths and the explicit JSON schema.
@@ -22,7 +22,7 @@ DIMS_PATH = f"{VOLUME_ROOT}/dimensions"             # .../dimensions/<name>/<nam
 CHECKPOINT_ROOT = f"{VOLUME_ROOT}/_checkpoints"     # Auto Loader bookkeeping (which files were already loaded)
 CHARTS_PATH = f"{VOLUME_ROOT}/charts"               # PNG exports for the slides
 
-spark.sql(f"CREATE SCHEMA IF NOT EXISTS {CATALOG}.{SCHEMA} COMMENT \"Applebee's (RMH) fraud detection challenge\"")
+spark.sql(f"CREATE SCHEMA IF NOT EXISTS {CATALOG}.{SCHEMA} COMMENT \"RMH restaurant fraud detection challenge\"")
 spark.sql(f"CREATE VOLUME IF NOT EXISTS {CATALOG}.{SCHEMA}.{VOLUME} COMMENT 'Raw JSON landing zone'")
 spark.sql(f"USE {CATALOG}.{SCHEMA}")
 

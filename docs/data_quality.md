@@ -38,7 +38,7 @@ Quality is checked at three levels before any lead is produced, and the signals 
 | `mv_server_flags` | Servers with fewer than 50 checks get no tier (`NOT_RANKED`, 400 servers) | a rate on a handful of checks is noise, so they are never flagged |
 | `40_expected_discount.py` | Challenger rule: the forest must beat today's method on **unseen** August checks (it did: 7.6% lower error) | if it loses, the audit queue keeps today's method; the result is stored in `gold_rf_evaluation` |
 | `40_expected_discount.py` | The forest never sees the server or the manager | so "given ÷ expected" cannot learn who is suspicious |
-| `tests/` | 82 unit tests run the real SQL of the red flags, the risk score, the forest helpers and the review list on small DuckDB tables | on every push (GitHub Actions) |
+| `tests/` | 113 unit tests run the real SQL of the red flags, the risk score, the forest helpers and the review list on small DuckDB tables | on every push (GitHub Actions) |
 
 ## Known findings (documented, not errors in our pipeline)
 | Finding | Size (full data) | Handling |
