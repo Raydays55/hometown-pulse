@@ -1,4 +1,4 @@
-# Hometown Pulse: from 2.1 million checks to the 50 that matter
+# Hometown Pulse: from 2.1 million checks to an automation that leads what needs to act, adapt and improve.
 
 **Border Collies** (Raymundo Díaz · Vanessa Maza) · ITESM × Sun Holdings · Challenge 1: *AI-powered fraud detection
 for a restaurant franchisee*.
