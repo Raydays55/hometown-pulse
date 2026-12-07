@@ -1,0 +1,26 @@
+# Lakeflow Spark Declarative Pipeline: raw JSON → bronze → silver → gold.
+# Every .py / .sql file under src/transformations defines one or more tables; Databricks works out the
+# dependency graph, runs it, enforces the expectations (data-quality rules) and draws the lineage.
+resources:
+  pipelines:
+    applebees_pipeline:
+      name: applebees_fraud_pipeline
+      catalog: ${var.catalog}
+      schema: ${resources.schemas.applebees.name}
+      serverless: true          # Free Edition: serverless only
+      continuous: false         # triggered (batch-incremental) runs, started by the job
+      channel: CURRENT
+      root_path: ../../src/transformations
+
+      libraries:
+        - glob:
+            include: ../../src/transformations/**
+
+      configuration:
+        # Read in Python with spark.conf.get("applebees.facts_path") and in SQL with ${applebees.facts_path}
+        applebees.facts_path: ${var.facts_path}
+        applebees.dims_path: ${var.dims_path}
+        applebees.brand: ${var.brand}
+        applebees.max_files_per_trigger: ${var.max_files_per_trigger}
+        # Shared Python helpers (single source of truth for business rules) live in src/common
+        applebees.src_path: ${workspace.file_path}/src

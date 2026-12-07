@@ -1,0 +1,131 @@
+# Daily orchestration job (Lakeflow Jobs).
+#
+#   refresh_pipeline ──► dq_gate ──┬──► audit_queue ───────┬──► publish_views  (review list: 3 methods agree?
+#                                  ├──► expected_discount ─┤                    + action queue: review / fix / watch)
+#                                  ├──► watch_list ────────┘   (who is likely to become high-risk in 4 weeks)
+#                                  └──► eda_charts             (slide charts, optional)
+#
+# Trigger: a new daily file landing in the raw volume starts the run (file arrival); in dev mode triggers are paused.
+# Failures: every task retries; the job never runs twice at the same time; dq_gate fails on critical data-quality
+# rules so the audit queue is never built from bad data; use "Repair run" to re-run only the failed tasks.
+# All tasks are idempotent (pipeline checkpoints + overwrite writes), so a re-run never duplicates data.
+resources:
+  jobs:
+    daily_orchestration_job:
+      name: applebees_daily_orchestration
+      description: >
+        Applebee's fraud detection: refresh the Lakeflow pipeline (bronze → silver → gold, incl. the 13 red flags per
+        check and the server / store tiers), run the data-quality gate, then rebuild the audit queue, the Random Forest
+        expected discount (signal D6), the watch list (who is likely to become high-risk in the next 4 weeks), the
+        review list that combines the three methods and the action queue (review / fix control / watch), plus the
+        charts.
+      max_concurrent_runs: 1
+      timeout_seconds: 7200
+      queue:
+        enabled: true
+
+      trigger:        # active in prod; paused automatically in dev (mode: development)
+        file_arrival:
+          url: ${var.raw_volume_path}/facts/
+          min_time_between_triggers_seconds: 3600   # at most one run per hour
+          wait_after_last_change_seconds: 600       # wait for a batch of files to finish uploading
+
+      email_notifications:
+        on_failure:
+          - ${var.notification_email}
+        on_duration_warning_threshold_exceeded:
+          - ${var.notification_email}
+
+      health:
+        rules:
+          - metric: RUN_DURATION_SECONDS
+            op: GREATER_THAN
+            value: 3600
+
+      parameters:
+        - name: catalog
+          default: ${var.catalog}
+        - name: schema
+          default: ${resources.schemas.applebees.name}
+        - name: brand
+          default: ${var.brand}
+        - name: src_path
+          default: ${workspace.file_path}/src
+        - name: top_n
+          default: "50"
+        - name: min_checks
+          default: "30"
+        - name: train_end
+          default: "2026-07-31"
+
+      tasks:
+        - task_key: refresh_pipeline
+          description: Incremental refresh of bronze → silver → gold (streaming tables read only new files).
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.applebees_pipeline.id}
+            full_refresh: false
+          max_retries: 1
+          min_retry_interval_millis: 300000
+          timeout_seconds: 5400
+
+        - task_key: dq_gate
+          description: Expectation metrics + table-level rules; fails on CRITICAL rules to protect downstream tables.
+          depends_on:
+            - task_key: refresh_pipeline
+          notebook_task:
+            notebook_path: ../../src/notebooks/10_dq_report.py
+          max_retries: 2
+          min_retry_interval_millis: 60000
+          timeout_seconds: 1800
+
+        - task_key: audit_queue
+          description: Scores servers and writes gold_audit_queue + gold_audit_evidence (decision table #1).
+          depends_on:
+            - task_key: dq_gate
+          notebook_task:
+            notebook_path: ../../src/notebooks/20_audit_queue.py
+          max_retries: 2
+          min_retry_interval_millis: 60000
+          timeout_seconds: 1800
+
+        - task_key: expected_discount
+          description: Random Forest expected discount per check (train <= train_end, test after), D6, SHAP, MLflow.
+          depends_on:
+            - task_key: dq_gate
+          notebook_task:
+            notebook_path: ../../src/notebooks/40_expected_discount.py
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          timeout_seconds: 3600
+
+        - task_key: watch_list
+          description: Watch list (time-split tested challenger vs the smoothed-ratio rule) + its evaluation tables.
+          depends_on:
+            - task_key: dq_gate
+          notebook_task:
+            notebook_path: ../../src/notebooks/60_watch_list.py
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          timeout_seconds: 1800
+
+        - task_key: publish_views
+          description: Review list combining the 3 methods (red flags, audit queue, Random Forest) + the action queue.
+          depends_on:
+            - task_key: audit_queue
+            - task_key: expected_discount
+            - task_key: watch_list
+          notebook_task:
+            notebook_path: ../../src/notebooks/50_publish_views.py
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          timeout_seconds: 900
+
+        - task_key: eda_charts
+          description: Refreshes the slide charts from the production tables (non-critical).
+          depends_on:
+            - task_key: dq_gate
+          notebook_task:
+            notebook_path: ../../src/notebooks/30_eda_charts.py
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          timeout_seconds: 1800

@@ -1,0 +1,5209 @@
+{
+ "datasets": [
+  {
+   "name": "flagged_checks",
+   "displayName": "flagged_checks",
+   "queryLines": [
+    "SELECT c.business_date, c.open_ts, c.location_id, l.location_name, c.server_employee_id, c.check_id, c.check_key,\n",
+    "       c.n_flags, c.n_severe, c.flag_points,\n",
+    "       array_join(c.flags, ' \u00b7 ')           AS flags,\n",
+    "       array_join(c.flag_families, ', ')    AS families,\n",
+    "       round(c.gross_sales, 2)              AS gross_sales,\n",
+    "       round(c.total_discount_amt, 2)       AS discounts,\n",
+    "       round(c.void_amt, 2)                 AS voids,\n",
+    "       round(c.tip_amt, 2)                  AS tip,\n",
+    "       round(c.money_questioned, 2)         AS money_questioned,\n",
+    "       c.paid_cash, round(c.duration_min)   AS minutes_open\n",
+    "FROM workspace.applebees_prod.mv_check_flags c\n",
+    "LEFT JOIN workspace.applebees_prod.mv_dim_location l ON c.brand = l.brand AND c.location_id = l.location_id\n",
+    "WHERE c.n_flags >= 1\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  },
+  {
+   "name": "flag_mix",
+   "displayName": "flag_mix",
+   "queryLines": [
+    "SELECT w.signal_id, concat(w.signal_id, ' ', w.label) AS red_flag, w.family, c.severity,\n",
+    "       sum(w.n_flagged) AS checks_flagged, sum(w.n_severe) AS checks_severe,\n",
+    "       sum(w.n_flagged) / sum(w.n_checks) AS share_of_checks\n",
+    "FROM workspace.applebees_prod.mv_flag_weekly w\n",
+    "JOIN workspace.applebees_prod.mv_signal_catalog c ON w.brand = c.brand AND w.signal_id = c.signal_id\n",
+    "GROUP BY ALL\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  },
+  {
+   "name": "audit_sample",
+   "displayName": "audit_sample",
+   "queryLines": [
+    "SELECT stratum, draw_rank, round(sample_weight) AS represents_checks, business_date, location_id, server_employee_id,\n",
+    "       check_id, array_join(flags, ' \u00b7 ') AS flags, round(money_questioned, 2) AS money_questioned,\n",
+    "       review_outcome, review_note\n",
+    "FROM workspace.applebees_prod.mv_audit_sample ORDER BY stratum, draw_rank\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  },
+  {
+   "name": "forest_servers",
+   "displayName": "forest_servers",
+   "queryLines": [
+    "SELECT server_employee_id, location_name, priority, flag_tier,\n",
+    "       round(discount_expected) AS discount_expected_by_forest,\n",
+    "       round(discount_given)    AS discount_given\n",
+    "FROM workspace.applebees_prod.gold_review_priority\n",
+    "WHERE discount_expected IS NOT NULL\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  },
+  {
+   "name": "forest_drivers",
+   "displayName": "forest_drivers",
+   "queryLines": [
+    "SELECT label AS driver, round(mean_abs_shap_usd, 3) AS usd_per_check, round(forest_importance, 3) AS forest_importance\n",
+    "FROM workspace.applebees_prod.gold_rf_feature_importance\n",
+    "ORDER BY usd_per_check DESC\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  },
+  {
+   "name": "review_funnel",
+   "displayName": "review_funnel",
+   "queryLines": [
+    "WITH p AS (SELECT n_methods FROM workspace.applebees_prod.gold_review_priority)\n",
+    "SELECT 1 AS step, 'All servers with checks' AS stage, count(*) AS servers FROM p\n",
+    "UNION ALL SELECT 2, 'Flagged by at least 1 method', count_if(n_methods >= 1) FROM p\n",
+    "UNION ALL SELECT 3, 'Flagged by 2 or 3 methods', count_if(n_methods >= 2) FROM p\n",
+    "UNION ALL SELECT 4, 'All 3 methods agree: review first', count_if(n_methods = 3) FROM p\n",
+    "ORDER BY step\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  },
+  {
+   "name": "method_flow",
+   "displayName": "method_flow",
+   "queryLines": [
+    "SELECT m.method, p.priority, count(*) AS servers\n",
+    "FROM workspace.applebees_prod.gold_review_priority p\n",
+    "LATERAL VIEW explode(filter(array(CASE WHEN p.by_red_flags = 1 THEN 'Red flags' END,\n",
+    "                                  CASE WHEN p.by_audit_queue = 1 THEN 'Audit queue' END,\n",
+    "                                  CASE WHEN p.by_forest = 1 THEN 'Random Forest' END), x -> x IS NOT NULL)) m AS method\n",
+    "WHERE p.n_methods >= 1\n",
+    "GROUP BY ALL ORDER BY p.priority, servers DESC\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  },
+  {
+   "name": "store_flag_heatmap",
+   "displayName": "store_flag_heatmap",
+   "queryLines": [
+    "WITH top AS (\n",
+    "  SELECT s.location_id, s.flag_rank, s.n_checks,\n",
+    "         concat(lpad(string(s.flag_rank), 2, '0'), ' \u00b7 ', coalesce(l.location_name, string(s.location_id))) AS store\n",
+    "  FROM workspace.applebees_prod.mv_store_flags s\n",
+    "  LEFT JOIN workspace.applebees_prod.mv_dim_location l ON l.location_id = s.location_id\n",
+    "  WHERE s.flag_rank <= 15\n",
+    "), hits AS (\n",
+    "  SELECT c.location_id, left(f, 2) AS signal_id, count(*) AS n\n",
+    "  FROM workspace.applebees_prod.mv_check_flags c LATERAL VIEW explode(c.flags) e AS f\n",
+    "  WHERE c.n_flags >= 1 AND c.location_id IN (SELECT location_id FROM top)\n",
+    "  GROUP BY ALL\n",
+    ")\n",
+    "SELECT t.store, t.flag_rank, concat(k.signal_id, ' ', k.label) AS red_flag, k.family,\n",
+    "       coalesce(h.n, 0) AS checks_flagged,\n",
+    "       round(1000 * coalesce(h.n, 0) / t.n_checks, 1) AS per_1000_checks\n",
+    "FROM top t\n",
+    "CROSS JOIN (SELECT signal_id, label, family FROM workspace.applebees_prod.mv_signal_catalog WHERE signal_id <> 'D6') k\n",
+    "LEFT JOIN hits h ON h.location_id = t.location_id AND h.signal_id = k.signal_id\n",
+    "ORDER BY t.flag_rank, red_flag\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  },
+  {
+   "name": "when_heatmap",
+   "displayName": "when_heatmap",
+   "queryLines": [
+    "SELECT day_of_week AS weekday_no,\n",
+    "       CASE day_of_week WHEN 1 THEN '7 Sun' WHEN 2 THEN '1 Mon' WHEN 3 THEN '2 Tue' WHEN 4 THEN '3 Wed'\n",
+    "                        WHEN 5 THEN '4 Thu' WHEN 6 THEN '5 Fri' ELSE '6 Sat' END AS weekday,\n",
+    "       open_hour AS hour, count(*) AS checks, count_if(n_flags >= 1) AS flagged_checks,\n",
+    "       round(100 * count_if(n_flags >= 1) / count(*), 2) AS pct_flagged\n",
+    "FROM workspace.applebees_prod.mv_check_flags\n",
+    "WHERE open_hour IS NOT NULL\n",
+    "GROUP BY ALL HAVING count(*) >= 200\n",
+    "ORDER BY weekday, hour\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  },
+  {
+   "name": "above_normal_by_priority",
+   "displayName": "above_normal_by_priority",
+   "queryLines": [
+    "SELECT priority, n_methods, count(*) AS servers,\n",
+    "       sum(discount_above_expected) AS above_normal_usd,\n",
+    "       avg(discount_above_expected) AS above_normal_per_server,\n",
+    "       sum(discount_given) / sum(discount_expected) AS given_vs_expected\n",
+    "FROM workspace.applebees_prod.gold_review_priority\n",
+    "GROUP BY priority, n_methods ORDER BY n_methods DESC\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  },
+  {
+   "name": "action_summary",
+   "displayName": "action_summary",
+   "queryLines": [
+    "SELECT count_if(action_type = 'REVIEW') AS review_actions,\n",
+    "       round(sum(CASE WHEN action_type = 'REVIEW' THEN dollars END)) AS review_dollars,\n",
+    "       round(sum(CASE WHEN action_type = 'REVIEW' THEN expected_next_4w END)) AS review_expected_4w,\n",
+    "       count_if(action_type = 'FIX CONTROL') AS fix_actions,\n",
+    "       round(sum(CASE WHEN action_type = 'FIX CONTROL' THEN dollars END)) AS fix_dollars,\n",
+    "       round(sum(CASE WHEN action_type = 'FIX CONTROL' THEN expected_next_4w END)) AS fix_expected_4w,\n",
+    "       count_if(action_type = 'WATCH') AS watch_actions,\n",
+    "       round(sum(CASE WHEN action_type = 'WATCH' THEN dollars END)) AS watch_dollars,\n",
+    "       round(sum(CASE WHEN action_type = 'WATCH' THEN expected_next_4w END)) AS watch_expected_4w\n",
+    "FROM workspace.applebees_prod.gold_action_queue\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  },
+  {
+   "name": "action_plan",
+   "displayName": "action_plan",
+   "queryLines": [
+    "WITH a AS (\n",
+    "  SELECT *, CAST(CASE action_type WHEN 'FIX CONTROL' THEN :fix_hours WHEN 'REVIEW' THEN :review_hours\n",
+    "                                   ELSE :watch_hours END AS DOUBLE) AS hours\n",
+    "  FROM workspace.applebees_prod.gold_action_queue\n",
+    "), p AS (\n",
+    "  SELECT *, expected_next_4w / hours AS dollars_per_hour,\n",
+    "         row_number() OVER (ORDER BY expected_next_4w / hours DESC, action_order, subject_id) AS plan_order,\n",
+    "         sum(hours) OVER (ORDER BY expected_next_4w / hours DESC, action_order, subject_id\n",
+    "                          ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS hours_so_far\n",
+    "  FROM a\n",
+    ")\n",
+    "SELECT plan_order, action_type, owner, coalesce(location_name, string(location_id)) AS location_name, subject_id, split(why, '; ')[0] AS why,\n",
+    "       next_step, round(expected_next_4w) AS expected_next_4_weeks, round(repeat_rate, 2) AS chance_it_continues,\n",
+    "       hours, round(dollars_per_hour) AS dollars_per_hour, hours_so_far, repeat_basis\n",
+    "FROM p\n",
+    "WHERE hours_so_far <= :capacity_hours\n",
+    "ORDER BY plan_order\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod",
+   "parameters": [
+    {
+     "displayName": "capacity_hours",
+     "keyword": "capacity_hours",
+     "dataType": "DECIMAL",
+     "defaultSelection": {
+      "values": {
+       "dataType": "DECIMAL",
+       "values": [
+        {
+         "value": "20"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "displayName": "fix_hours",
+     "keyword": "fix_hours",
+     "dataType": "DECIMAL",
+     "defaultSelection": {
+      "values": {
+       "dataType": "DECIMAL",
+       "values": [
+        {
+         "value": "2"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "displayName": "review_hours",
+     "keyword": "review_hours",
+     "dataType": "DECIMAL",
+     "defaultSelection": {
+      "values": {
+       "dataType": "DECIMAL",
+       "values": [
+        {
+         "value": "1"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "displayName": "watch_hours",
+     "keyword": "watch_hours",
+     "dataType": "DECIMAL",
+     "defaultSelection": {
+      "values": {
+       "dataType": "DECIMAL",
+       "values": [
+        {
+         "value": "0.25"
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "plan_summary",
+   "displayName": "plan_summary",
+   "queryLines": [
+    "WITH a AS (\n",
+    "  SELECT *, CAST(CASE action_type WHEN 'FIX CONTROL' THEN :fix_hours WHEN 'REVIEW' THEN :review_hours\n",
+    "                                   ELSE :watch_hours END AS DOUBLE) AS hours\n",
+    "  FROM workspace.applebees_prod.gold_action_queue\n",
+    "), p AS (\n",
+    "  SELECT *, sum(hours) OVER (ORDER BY expected_next_4w / hours DESC, action_order, subject_id\n",
+    "                             ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS hours_so_far\n",
+    "  FROM a\n",
+    ")\n",
+    "SELECT count_if(hours_so_far <= :capacity_hours) AS actions_in_plan, CAST(:capacity_hours AS DOUBLE) AS capacity,\n",
+    "       round(sum(expected_next_4w)) AS total_at_stake,\n",
+    "       sum(CASE WHEN hours_so_far <= :capacity_hours THEN hours END) AS hours_in_plan,\n",
+    "       round(sum(CASE WHEN hours_so_far <= :capacity_hours THEN expected_next_4w END)) AS expected_covered_4w,\n",
+    "       count_if(hours_so_far <= :capacity_hours AND action_type = 'FIX CONTROL') AS fixes,\n",
+    "       count_if(hours_so_far <= :capacity_hours AND action_type = 'REVIEW') AS reviews,\n",
+    "       count_if(hours_so_far <= :capacity_hours AND action_type = 'WATCH') AS watches\n",
+    "FROM p\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod",
+   "parameters": [
+    {
+     "displayName": "capacity_hours",
+     "keyword": "capacity_hours",
+     "dataType": "DECIMAL",
+     "defaultSelection": {
+      "values": {
+       "dataType": "DECIMAL",
+       "values": [
+        {
+         "value": "20"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "displayName": "fix_hours",
+     "keyword": "fix_hours",
+     "dataType": "DECIMAL",
+     "defaultSelection": {
+      "values": {
+       "dataType": "DECIMAL",
+       "values": [
+        {
+         "value": "2"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "displayName": "review_hours",
+     "keyword": "review_hours",
+     "dataType": "DECIMAL",
+     "defaultSelection": {
+      "values": {
+       "dataType": "DECIMAL",
+       "values": [
+        {
+         "value": "1"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "displayName": "watch_hours",
+     "keyword": "watch_hours",
+     "dataType": "DECIMAL",
+     "defaultSelection": {
+      "values": {
+       "dataType": "DECIMAL",
+       "values": [
+        {
+         "value": "0.25"
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "warsaw_vs_median",
+   "displayName": "warsaw_vs_median",
+   "queryLines": [
+    "WITH weeks AS (\n",
+    "  SELECT week_start FROM workspace.applebees_prod.mv_check_flags GROUP BY week_start HAVING count(DISTINCT business_date) = 7\n",
+    "), stores AS (SELECT DISTINCT location_id FROM workspace.applebees_prod.mv_store_flags),\n",
+    "hits AS (\n",
+    "  SELECT location_id, week_start, count(*) AS n FROM workspace.applebees_prod.mv_check_flags\n",
+    "  WHERE exists(flags, f -> left(f, 2) IN ('D2', 'V1')) GROUP BY ALL\n",
+    "), grid AS (\n",
+    "  SELECT w.week_start, s.location_id, coalesce(h.n, 0) AS n\n",
+    "  FROM weeks w CROSS JOIN stores s LEFT JOIN hits h ON h.location_id = s.location_id AND h.week_start = w.week_start\n",
+    ")\n",
+    "SELECT week_start, CASE location_id WHEN 87 THEN 'store 87 \u00b7 87' WHEN 1 THEN 'store 1 \u00b7 1' ELSE 'store 141 \u00b7 141' END AS series,\n",
+    "       n AS self_approved_checks FROM grid WHERE location_id IN (87, 1, 141)\n",
+    "UNION ALL\n",
+    "SELECT week_start, 'Median store', percentile_approx(n, 0.5) FROM grid GROUP BY week_start\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  },
+  {
+   "name": "at_stake",
+   "displayName": "at_stake",
+   "queryLines": [
+    "SELECT action_type, count(*) AS actions, round(sum(expected_next_4w)) AS at_stake_4w\n",
+    "FROM workspace.applebees_prod.gold_action_queue GROUP BY action_type\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  },
+  {
+   "name": "pulse_kpis",
+   "displayName": "pulse_kpis",
+   "queryLines": [
+    "WITH d AS (SELECT location_id, business_date,\n",
+    "         sum(CASE WHEN discount_category IN ('SERVICE_RECOVERY', 'MANAGER_COMP') AND discount_name <> 'WALKOUT'\n",
+    "                  THEN discount_amt ELSE 0 END) AS comp\n",
+    "       FROM workspace.applebees_prod.st_discounts GROUP BY ALL),\n",
+    "c AS (SELECT location_id, business_date, week_start, sum(gross_sales) AS g, sum(void_amt) AS v, count(*) AS n,\n",
+    "             count_if(n_flags >= 1) AS fl, count_if(n_walkouts > 0) AS wk,\n",
+    "             sum(CASE WHEN n_walkouts > 0 THEN gross_sales ELSE 0 END) AS wk_usd, count_if(flag_h2_open_over_6h) AS oc\n",
+    "      FROM workspace.applebees_prod.mv_check_flags GROUP BY ALL),\n",
+    "j AS (SELECT c.*, coalesce(d.comp, 0) AS comp FROM c LEFT JOIN d USING (location_id, business_date)),\n",
+    "ps AS (SELECT location_id, sum(g) AS g, (sum(comp) + sum(v)) / sum(g) AS cv, 1000 * sum(wk) / sum(n) AS walk,\n",
+    "              1000 * sum(oc) / sum(n) AS openc, sum(fl) / sum(n) AS flag, sum(wk_usd) / sum(g) AS wkr FROM j GROUP BY location_id),\n",
+    "bq AS (SELECT percentile_approx(cv, 0.25) AS cv_t, percentile_approx(walk, 0.25) AS walk_t, percentile_approx(openc, 0.25) AS open_t,\n",
+    "              percentile_approx(flag, 0.25) AS flag_t, percentile_approx(wkr, 0.25) AS wkr_t FROM ps),\n",
+    "dims AS (SELECT ps.location_id, concat(l.location_name, ' \u00b7 ', ps.location_id) AS store,\n",
+    "                coalesce(sf.flag_tier, 'NOT_RANKED') AS flag_tier,\n",
+    "                CASE p.busyness_quartile WHEN 1 THEN '1 \u00b7 Quietest' WHEN 2 THEN '2 \u00b7 Quiet' WHEN 3 THEN '3 \u00b7 Busy'\n",
+    "                     WHEN 4 THEN '4 \u00b7 Busiest' ELSE '? \u00b7 Unknown' END AS store_size\n",
+    "         FROM ps LEFT JOIN workspace.applebees_prod.mv_dim_location l ON ps.location_id = l.location_id\n",
+    "         LEFT JOIN workspace.applebees_prod.mv_store_flags sf ON ps.location_id = sf.location_id\n",
+    "         LEFT JOIN workspace.applebees_prod.mv_location_profile p ON ps.location_id = p.location_id),\n",
+    "mx AS (SELECT max(business_date) AS m FROM j)\n",
+    "SELECT dims.store, dims.flag_tier, dims.store_size, sum(j.g) AS g, sum(j.comp) AS comp, sum(j.v) AS v, sum(j.n) AS n,\n",
+    "       sum(j.wk) AS wk, sum(j.oc) AS oc, sum(j.fl) AS fl,\n",
+    "       any_value(bq.cv_t) AS cv_t, any_value(bq.walk_t) AS walk_t, any_value(bq.open_t) AS open_t, any_value(bq.flag_t) AS flag_t\n",
+    "FROM j CROSS JOIN mx CROSS JOIN bq JOIN dims USING (location_id)\n",
+    "WHERE j.business_date > mx.m - INTERVAL 28 DAYS\n",
+    "GROUP BY dims.store, dims.flag_tier, dims.store_size\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod",
+   "columns": [
+    {
+     "displayName": "comp_void_rate",
+     "expression": "try_divide(SUM(`comp`) + SUM(`v`), SUM(`g`))"
+    },
+    {
+     "displayName": "walkout_rate",
+     "expression": "try_divide(1000 * SUM(`wk`), SUM(`n`))"
+    },
+    {
+     "displayName": "open_check_rate",
+     "expression": "try_divide(1000 * SUM(`oc`), SUM(`n`))"
+    },
+    {
+     "displayName": "flag_rate",
+     "expression": "try_divide(SUM(`fl`), SUM(`n`))"
+    }
+   ]
+  },
+  {
+   "name": "money_map",
+   "displayName": "money_map",
+   "queryLines": [
+    "WITH d AS (SELECT location_id, business_date,\n",
+    "         sum(CASE WHEN discount_category IN ('SERVICE_RECOVERY', 'MANAGER_COMP') AND discount_name <> 'WALKOUT'\n",
+    "                  THEN discount_amt ELSE 0 END) AS comp\n",
+    "       FROM workspace.applebees_prod.st_discounts GROUP BY ALL),\n",
+    "c AS (SELECT location_id, business_date, week_start, sum(gross_sales) AS g, sum(void_amt) AS v, count(*) AS n,\n",
+    "             count_if(n_flags >= 1) AS fl, count_if(n_walkouts > 0) AS wk,\n",
+    "             sum(CASE WHEN n_walkouts > 0 THEN gross_sales ELSE 0 END) AS wk_usd, count_if(flag_h2_open_over_6h) AS oc\n",
+    "      FROM workspace.applebees_prod.mv_check_flags GROUP BY ALL),\n",
+    "j AS (SELECT c.*, coalesce(d.comp, 0) AS comp FROM c LEFT JOIN d USING (location_id, business_date)),\n",
+    "ps AS (SELECT location_id, sum(g) AS g, (sum(comp) + sum(v)) / sum(g) AS cv, 1000 * sum(wk) / sum(n) AS walk,\n",
+    "              1000 * sum(oc) / sum(n) AS openc, sum(fl) / sum(n) AS flag, sum(wk_usd) / sum(g) AS wkr FROM j GROUP BY location_id),\n",
+    "bq AS (SELECT percentile_approx(cv, 0.25) AS cv_t, percentile_approx(walk, 0.25) AS walk_t, percentile_approx(openc, 0.25) AS open_t,\n",
+    "              percentile_approx(flag, 0.25) AS flag_t, percentile_approx(wkr, 0.25) AS wkr_t FROM ps),\n",
+    "dims AS (SELECT ps.location_id, concat(l.location_name, ' \u00b7 ', ps.location_id) AS store,\n",
+    "                coalesce(sf.flag_tier, 'NOT_RANKED') AS flag_tier,\n",
+    "                CASE p.busyness_quartile WHEN 1 THEN '1 \u00b7 Quietest' WHEN 2 THEN '2 \u00b7 Quiet' WHEN 3 THEN '3 \u00b7 Busy'\n",
+    "                     WHEN 4 THEN '4 \u00b7 Busiest' ELSE '? \u00b7 Unknown' END AS store_size\n",
+    "         FROM ps LEFT JOIN workspace.applebees_prod.mv_dim_location l ON ps.location_id = l.location_id\n",
+    "         LEFT JOIN workspace.applebees_prod.mv_store_flags sf ON ps.location_id = sf.location_id\n",
+    "         LEFT JOIN workspace.applebees_prod.mv_location_profile p ON ps.location_id = p.location_id),\n",
+    "m AS (SELECT location_id,\n",
+    "             CASE WHEN discount_category = 'PROMO_LOYALTY' THEN 'Promotions and loyalty'\n",
+    "                  WHEN discount_category = 'EMPLOYEE_MEAL' THEN 'Employee meals'\n",
+    "                  WHEN discount_category = 'MANAGER_COMP' THEN 'Manager comps'\n",
+    "                  WHEN discount_name IN ('TASTE', 'TEMP', 'KITCHNERR') THEN 'Comps: food quality'\n",
+    "                  WHEN discount_name IN ('GST CORECT', 'SERVERERR', 'WRNG DRINK', 'WRNG STORE') THEN 'Comps: order errors'\n",
+    "                  WHEN discount_name IN ('WAIT', 'SPEED') THEN 'Comps: slow service'\n",
+    "                  ELSE 'Comps: no-shows and other' END AS item,\n",
+    "             CASE WHEN discount_category IN ('SERVICE_RECOVERY', 'MANAGER_COMP') THEN 'Unplanned'\n",
+    "                  WHEN discount_category = 'PROMO_LOYALTY' THEN 'Planned' ELSE 'Staff benefit' END AS kind,\n",
+    "             sum(discount_amt) AS usd\n",
+    "      FROM workspace.applebees_prod.st_discounts WHERE discount_category <> 'OTHER' AND discount_name <> 'WALKOUT' GROUP BY ALL\n",
+    "      UNION ALL SELECT location_id, 'Voids', 'Unplanned', sum(v) FROM j GROUP BY ALL\n",
+    "      UNION ALL SELECT location_id, 'Walkouts', 'Lost', sum(wk_usd) FROM j GROUP BY ALL)\n",
+    "SELECT dims.store, dims.flag_tier, dims.store_size, m.item, m.kind, m.usd FROM m JOIN dims USING (location_id)\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  },
+  {
+   "name": "store_gap",
+   "displayName": "store_gap",
+   "queryLines": [
+    "WITH d AS (SELECT location_id, business_date,\n",
+    "         sum(CASE WHEN discount_category IN ('SERVICE_RECOVERY', 'MANAGER_COMP') AND discount_name <> 'WALKOUT'\n",
+    "                  THEN discount_amt ELSE 0 END) AS comp\n",
+    "       FROM workspace.applebees_prod.st_discounts GROUP BY ALL),\n",
+    "c AS (SELECT location_id, business_date, week_start, sum(gross_sales) AS g, sum(void_amt) AS v, count(*) AS n,\n",
+    "             count_if(n_flags >= 1) AS fl, count_if(n_walkouts > 0) AS wk,\n",
+    "             sum(CASE WHEN n_walkouts > 0 THEN gross_sales ELSE 0 END) AS wk_usd, count_if(flag_h2_open_over_6h) AS oc\n",
+    "      FROM workspace.applebees_prod.mv_check_flags GROUP BY ALL),\n",
+    "j AS (SELECT c.*, coalesce(d.comp, 0) AS comp FROM c LEFT JOIN d USING (location_id, business_date)),\n",
+    "ps AS (SELECT location_id, sum(g) AS g, (sum(comp) + sum(v)) / sum(g) AS cv, 1000 * sum(wk) / sum(n) AS walk,\n",
+    "              1000 * sum(oc) / sum(n) AS openc, sum(fl) / sum(n) AS flag, sum(wk_usd) / sum(g) AS wkr FROM j GROUP BY location_id),\n",
+    "bq AS (SELECT percentile_approx(cv, 0.25) AS cv_t, percentile_approx(walk, 0.25) AS walk_t, percentile_approx(openc, 0.25) AS open_t,\n",
+    "              percentile_approx(flag, 0.25) AS flag_t, percentile_approx(wkr, 0.25) AS wkr_t FROM ps),\n",
+    "dims AS (SELECT ps.location_id, concat(l.location_name, ' \u00b7 ', ps.location_id) AS store,\n",
+    "                coalesce(sf.flag_tier, 'NOT_RANKED') AS flag_tier,\n",
+    "                CASE p.busyness_quartile WHEN 1 THEN '1 \u00b7 Quietest' WHEN 2 THEN '2 \u00b7 Quiet' WHEN 3 THEN '3 \u00b7 Busy'\n",
+    "                     WHEN 4 THEN '4 \u00b7 Busiest' ELSE '? \u00b7 Unknown' END AS store_size\n",
+    "         FROM ps LEFT JOIN workspace.applebees_prod.mv_dim_location l ON ps.location_id = l.location_id\n",
+    "         LEFT JOIN workspace.applebees_prod.mv_store_flags sf ON ps.location_id = sf.location_id\n",
+    "         LEFT JOIN workspace.applebees_prod.mv_location_profile p ON ps.location_id = p.location_id),\n",
+    "gap AS (SELECT ps.location_id, greatest(cv - cv_t, 0) * g AS comps_voids, greatest(wkr - wkr_t, 0) * g AS walkouts\n",
+    "        FROM ps CROSS JOIN bq),\n",
+    "top AS (SELECT * FROM gap ORDER BY comps_voids + walkouts DESC LIMIT 10)\n",
+    "SELECT dims.store, dims.flag_tier, dims.store_size, s.lever, s.usd\n",
+    "FROM top JOIN dims USING (location_id)\n",
+    "LATERAL VIEW stack(2, 'Comps & voids', top.comps_voids, 'Walkouts', top.walkouts) s AS lever, usd\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  },
+  {
+   "name": "store_scatter",
+   "displayName": "store_scatter",
+   "queryLines": [
+    "WITH d AS (SELECT location_id, business_date,\n",
+    "         sum(CASE WHEN discount_category IN ('SERVICE_RECOVERY', 'MANAGER_COMP') AND discount_name <> 'WALKOUT'\n",
+    "                  THEN discount_amt ELSE 0 END) AS comp\n",
+    "       FROM workspace.applebees_prod.st_discounts GROUP BY ALL),\n",
+    "c AS (SELECT location_id, business_date, week_start, sum(gross_sales) AS g, sum(void_amt) AS v, count(*) AS n,\n",
+    "             count_if(n_flags >= 1) AS fl, count_if(n_walkouts > 0) AS wk,\n",
+    "             sum(CASE WHEN n_walkouts > 0 THEN gross_sales ELSE 0 END) AS wk_usd, count_if(flag_h2_open_over_6h) AS oc\n",
+    "      FROM workspace.applebees_prod.mv_check_flags GROUP BY ALL),\n",
+    "j AS (SELECT c.*, coalesce(d.comp, 0) AS comp FROM c LEFT JOIN d USING (location_id, business_date)),\n",
+    "ps AS (SELECT location_id, sum(g) AS g, (sum(comp) + sum(v)) / sum(g) AS cv, 1000 * sum(wk) / sum(n) AS walk,\n",
+    "              1000 * sum(oc) / sum(n) AS openc, sum(fl) / sum(n) AS flag, sum(wk_usd) / sum(g) AS wkr FROM j GROUP BY location_id),\n",
+    "bq AS (SELECT percentile_approx(cv, 0.25) AS cv_t, percentile_approx(walk, 0.25) AS walk_t, percentile_approx(openc, 0.25) AS open_t,\n",
+    "              percentile_approx(flag, 0.25) AS flag_t, percentile_approx(wkr, 0.25) AS wkr_t FROM ps),\n",
+    "dims AS (SELECT ps.location_id, concat(l.location_name, ' \u00b7 ', ps.location_id) AS store,\n",
+    "                coalesce(sf.flag_tier, 'NOT_RANKED') AS flag_tier,\n",
+    "                CASE p.busyness_quartile WHEN 1 THEN '1 \u00b7 Quietest' WHEN 2 THEN '2 \u00b7 Quiet' WHEN 3 THEN '3 \u00b7 Busy'\n",
+    "                     WHEN 4 THEN '4 \u00b7 Busiest' ELSE '? \u00b7 Unknown' END AS store_size\n",
+    "         FROM ps LEFT JOIN workspace.applebees_prod.mv_dim_location l ON ps.location_id = l.location_id\n",
+    "         LEFT JOIN workspace.applebees_prod.mv_store_flags sf ON ps.location_id = sf.location_id\n",
+    "         LEFT JOIN workspace.applebees_prod.mv_location_profile p ON ps.location_id = p.location_id)\n",
+    "SELECT dims.store, dims.flag_tier, dims.store_size, ps.g AS gross_sales, ps.cv AS comp_void_rate\n",
+    "FROM ps JOIN dims USING (location_id)\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  },
+  {
+   "name": "comp_void_weekly",
+   "displayName": "comp_void_weekly",
+   "queryLines": [
+    "WITH dd AS (SELECT location_id, business_date,\n",
+    "         sum(CASE WHEN discount_category = 'SERVICE_RECOVERY' AND discount_name <> 'WALKOUT' THEN discount_amt ELSE 0 END) AS sr,\n",
+    "         sum(CASE WHEN discount_category = 'MANAGER_COMP' THEN discount_amt ELSE 0 END) AS mc\n",
+    "       FROM workspace.applebees_prod.st_discounts GROUP BY ALL),\n",
+    "d AS (SELECT location_id, business_date,\n",
+    "         sum(CASE WHEN discount_category IN ('SERVICE_RECOVERY', 'MANAGER_COMP') AND discount_name <> 'WALKOUT'\n",
+    "                  THEN discount_amt ELSE 0 END) AS comp\n",
+    "       FROM workspace.applebees_prod.st_discounts GROUP BY ALL),\n",
+    "c AS (SELECT location_id, business_date, week_start, sum(gross_sales) AS g, sum(void_amt) AS v, count(*) AS n,\n",
+    "             count_if(n_flags >= 1) AS fl, count_if(n_walkouts > 0) AS wk,\n",
+    "             sum(CASE WHEN n_walkouts > 0 THEN gross_sales ELSE 0 END) AS wk_usd, count_if(flag_h2_open_over_6h) AS oc\n",
+    "      FROM workspace.applebees_prod.mv_check_flags GROUP BY ALL),\n",
+    "j AS (SELECT c.*, coalesce(d.comp, 0) AS comp FROM c LEFT JOIN d USING (location_id, business_date)),\n",
+    "ps AS (SELECT location_id, sum(g) AS g, (sum(comp) + sum(v)) / sum(g) AS cv, 1000 * sum(wk) / sum(n) AS walk,\n",
+    "              1000 * sum(oc) / sum(n) AS openc, sum(fl) / sum(n) AS flag, sum(wk_usd) / sum(g) AS wkr FROM j GROUP BY location_id),\n",
+    "bq AS (SELECT percentile_approx(cv, 0.25) AS cv_t, percentile_approx(walk, 0.25) AS walk_t, percentile_approx(openc, 0.25) AS open_t,\n",
+    "              percentile_approx(flag, 0.25) AS flag_t, percentile_approx(wkr, 0.25) AS wkr_t FROM ps),\n",
+    "dims AS (SELECT ps.location_id, concat(l.location_name, ' \u00b7 ', ps.location_id) AS store,\n",
+    "                coalesce(sf.flag_tier, 'NOT_RANKED') AS flag_tier,\n",
+    "                CASE p.busyness_quartile WHEN 1 THEN '1 \u00b7 Quietest' WHEN 2 THEN '2 \u00b7 Quiet' WHEN 3 THEN '3 \u00b7 Busy'\n",
+    "                     WHEN 4 THEN '4 \u00b7 Busiest' ELSE '? \u00b7 Unknown' END AS store_size\n",
+    "         FROM ps LEFT JOIN workspace.applebees_prod.mv_dim_location l ON ps.location_id = l.location_id\n",
+    "         LEFT JOIN workspace.applebees_prod.mv_store_flags sf ON ps.location_id = sf.location_id\n",
+    "         LEFT JOIN workspace.applebees_prod.mv_location_profile p ON ps.location_id = p.location_id),\n",
+    "fw AS (SELECT week_start FROM j GROUP BY week_start HAVING count(DISTINCT business_date) = 7),\n",
+    "sw AS (SELECT j.location_id, j.week_start, sum(coalesce(dd.sr, 0)) AS sr, sum(coalesce(dd.mc, 0)) AS mc,\n",
+    "              sum(j.v) AS v, sum(j.g) AS g\n",
+    "       FROM j JOIN fw USING (week_start) LEFT JOIN dd USING (location_id, business_date) GROUP BY ALL)\n",
+    "SELECT sw.week_start, dims.store, dims.flag_tier, dims.store_size, s.part, s.num, sw.g AS den\n",
+    "FROM sw JOIN dims USING (location_id)\n",
+    "LATERAL VIEW stack(3, '1 \u00b7 Service recovery comps', sw.sr, '2 \u00b7 Manager comps', sw.mc, '3 \u00b7 Voids', sw.v) s AS part, num\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod",
+   "columns": [
+    {
+     "displayName": "rate",
+     "expression": "try_divide(SUM(`num`), SUM(`den`))"
+    }
+   ]
+  },
+  {
+   "name": "who_kpis",
+   "displayName": "who_kpis",
+   "queryLines": [
+    "SELECT\n",
+    "  (SELECT count(*) FROM workspace.applebees_prod.gold_review_priority WHERE priority LIKE 'P1%') AS p1_servers,\n",
+    "  (SELECT count(*) FROM workspace.applebees_prod.gold_review_priority WHERE priority LIKE 'P2%') AS p2_servers,\n",
+    "  (SELECT count(*) FROM workspace.applebees_prod.mv_store_flags WHERE flag_tier = 'RED') AS red_stores,\n",
+    "  (SELECT count(*) FROM workspace.applebees_prod.mv_server_flags WHERE flag_tier = 'RED') AS red_servers\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  },
+  {
+   "name": "dq",
+   "displayName": "dq",
+   "queryLines": [
+    "SELECT total_checks, duplicate_check_keys, quarantined_checks, orphan_server_pct\n",
+    "FROM workspace.applebees_prod.mv_dq_scorecard ORDER BY computed_at DESC LIMIT 1\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  },
+  {
+   "name": "review_list",
+   "displayName": "review_list",
+   "queryLines": [
+    "SELECT priority, server_employee_id, location_name, flagged_by, flag_tier,\n",
+    "       round(ratio_vs_peers, 1)              AS times_store_peers,\n",
+    "       n_flagged_checks,\n",
+    "       round(money_questioned_flagged)       AS money_on_flagged_checks,\n",
+    "       audit_rank                            AS phase2_queue_rank,\n",
+    "       round(discount_given)                 AS discount_given,\n",
+    "       round(discount_expected)              AS discount_expected_by_forest,\n",
+    "       round(given_vs_expected, 2)           AS given_vs_expected,\n",
+    "       round(discount_above_expected)        AS discount_above_expected,\n",
+    "       array_join(top_flags, ', ')           AS top_flags,\n",
+    "       queue_reasons\n",
+    "FROM workspace.applebees_prod.gold_review_priority\n",
+    "WHERE n_methods >= 2\n",
+    "ORDER BY n_methods DESC, discount_above_expected DESC\n"
+   ],
+   "catalog": "workspace",
+   "schema": "applebees_prod"
+  }
+ ],
+ "pages": [
+  {
+   "name": "p0_diagnosis",
+   "displayName": "Diagnosis",
+   "pageType": "PAGE_TYPE_CANVAS",
+   "layoutVersion": "GRID_V1",
+   "layout": [
+    {
+     "widget": {
+      "name": "text_01",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "# <span style=\"color:#C8102E\">Up to $532K in 16 weeks if every store matched the best quarter</span>  \n",
+          "**Hometown Pulse** \u00b7 Pulse KPIs: last 4 weeks vs the best 25% of stores \u00b7 \u25b2 = gap above target"
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 0,
+      "width": 8,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "filter_02",
+      "queries": [
+       {
+        "name": "f_store_pulse_kpis",
+        "query": {
+         "datasetName": "pulse_kpis",
+         "fields": [
+          {
+           "name": "store",
+           "expression": "`store`"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "f_store_money_map",
+        "query": {
+         "datasetName": "money_map",
+         "fields": [
+          {
+           "name": "store",
+           "expression": "`store`"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "f_store_store_gap",
+        "query": {
+         "datasetName": "store_gap",
+         "fields": [
+          {
+           "name": "store",
+           "expression": "`store`"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "f_store_store_scatter",
+        "query": {
+         "datasetName": "store_scatter",
+         "fields": [
+          {
+           "name": "store",
+           "expression": "`store`"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "f_store_comp_void_weekly",
+        "query": {
+         "datasetName": "comp_void_weekly",
+         "fields": [
+          {
+           "name": "store",
+           "expression": "`store`"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "filter-multi-select",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Store",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "fields": [
+         {
+          "fieldName": "store",
+          "queryName": "f_store_pulse_kpis"
+         },
+         {
+          "fieldName": "store",
+          "queryName": "f_store_money_map"
+         },
+         {
+          "fieldName": "store",
+          "queryName": "f_store_store_gap"
+         },
+         {
+          "fieldName": "store",
+          "queryName": "f_store_store_scatter"
+         },
+         {
+          "fieldName": "store",
+          "queryName": "f_store_comp_void_weekly"
+         }
+        ]
+       }
+      }
+     },
+     "position": {
+      "x": 8,
+      "y": 0,
+      "width": 1,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "filter_03",
+      "queries": [
+       {
+        "name": "f_flag_tier_pulse_kpis",
+        "query": {
+         "datasetName": "pulse_kpis",
+         "fields": [
+          {
+           "name": "flag_tier",
+           "expression": "`flag_tier`"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "f_flag_tier_money_map",
+        "query": {
+         "datasetName": "money_map",
+         "fields": [
+          {
+           "name": "flag_tier",
+           "expression": "`flag_tier`"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "f_flag_tier_store_gap",
+        "query": {
+         "datasetName": "store_gap",
+         "fields": [
+          {
+           "name": "flag_tier",
+           "expression": "`flag_tier`"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "f_flag_tier_store_scatter",
+        "query": {
+         "datasetName": "store_scatter",
+         "fields": [
+          {
+           "name": "flag_tier",
+           "expression": "`flag_tier`"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "f_flag_tier_comp_void_weekly",
+        "query": {
+         "datasetName": "comp_void_weekly",
+         "fields": [
+          {
+           "name": "flag_tier",
+           "expression": "`flag_tier`"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "filter-multi-select",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Fraud tier",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "fields": [
+         {
+          "fieldName": "flag_tier",
+          "queryName": "f_flag_tier_pulse_kpis"
+         },
+         {
+          "fieldName": "flag_tier",
+          "queryName": "f_flag_tier_money_map"
+         },
+         {
+          "fieldName": "flag_tier",
+          "queryName": "f_flag_tier_store_gap"
+         },
+         {
+          "fieldName": "flag_tier",
+          "queryName": "f_flag_tier_store_scatter"
+         },
+         {
+          "fieldName": "flag_tier",
+          "queryName": "f_flag_tier_comp_void_weekly"
+         }
+        ]
+       }
+      }
+     },
+     "position": {
+      "x": 9,
+      "y": 0,
+      "width": 1,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "filter_04",
+      "queries": [
+       {
+        "name": "f_store_size_pulse_kpis",
+        "query": {
+         "datasetName": "pulse_kpis",
+         "fields": [
+          {
+           "name": "store_size",
+           "expression": "`store_size`"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "f_store_size_money_map",
+        "query": {
+         "datasetName": "money_map",
+         "fields": [
+          {
+           "name": "store_size",
+           "expression": "`store_size`"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "f_store_size_store_gap",
+        "query": {
+         "datasetName": "store_gap",
+         "fields": [
+          {
+           "name": "store_size",
+           "expression": "`store_size`"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "f_store_size_store_scatter",
+        "query": {
+         "datasetName": "store_scatter",
+         "fields": [
+          {
+           "name": "store_size",
+           "expression": "`store_size`"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "f_store_size_comp_void_weekly",
+        "query": {
+         "datasetName": "comp_void_weekly",
+         "fields": [
+          {
+           "name": "store_size",
+           "expression": "`store_size`"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "filter-multi-select",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Store size",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "fields": [
+         {
+          "fieldName": "store_size",
+          "queryName": "f_store_size_pulse_kpis"
+         },
+         {
+          "fieldName": "store_size",
+          "queryName": "f_store_size_money_map"
+         },
+         {
+          "fieldName": "store_size",
+          "queryName": "f_store_size_store_gap"
+         },
+         {
+          "fieldName": "store_size",
+          "queryName": "f_store_size_store_scatter"
+         },
+         {
+          "fieldName": "store_size",
+          "queryName": "f_store_size_comp_void_weekly"
+         }
+        ]
+       }
+      }
+     },
+     "position": {
+      "x": 10,
+      "y": 0,
+      "width": 1,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_05",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "pulse_kpis",
+         "fields": [
+          {
+           "name": "comp_void_rate",
+           "expression": "MEASURE(`comp_void_rate`)"
+          },
+          {
+           "name": "t_cv_t",
+           "expression": "AVG(`cv_t`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Comp & Void Rate",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "Service recovery + manager comps + voids \u00f7 sales",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "comp_void_rate",
+         "format": {
+          "type": "number-percent",
+          "decimalPlaces": {
+           "type": "exact",
+           "places": 2
+          }
+         },
+         "style": {
+          "rules": [
+           {
+            "condition": {
+             "operator": ">="
+            },
+            "foreground": "#E0A526"
+           },
+           {
+            "condition": {
+             "operator": "<="
+            },
+            "foreground": "#5E8C31"
+           }
+          ]
+         }
+        },
+        "target": {
+         "fieldName": "t_cv_t",
+         "format": {
+          "type": "number-percent",
+          "decimalPlaces": {
+           "type": "exact",
+           "places": 2
+          }
+         },
+         "change": {
+          "type": "percent"
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 2,
+      "width": 3,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_06",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "pulse_kpis",
+         "fields": [
+          {
+           "name": "walkout_rate",
+           "expression": "MEASURE(`walkout_rate`)"
+          },
+          {
+           "name": "t_walk_t",
+           "expression": "AVG(`walk_t`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Walkout Rate",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "Walkouts per 1,000 checks",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "walkout_rate",
+         "format": {
+          "type": "number-plain",
+          "decimalPlaces": {
+           "type": "exact",
+           "places": 2
+          }
+         },
+         "style": {
+          "rules": [
+           {
+            "condition": {
+             "operator": ">="
+            },
+            "foreground": "#E0A526"
+           },
+           {
+            "condition": {
+             "operator": "<="
+            },
+            "foreground": "#5E8C31"
+           }
+          ]
+         }
+        },
+        "target": {
+         "fieldName": "t_walk_t",
+         "format": {
+          "type": "number-plain",
+          "decimalPlaces": {
+           "type": "exact",
+           "places": 2
+          }
+         },
+         "change": {
+          "type": "percent"
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 3,
+      "y": 2,
+      "width": 3,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_07",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "pulse_kpis",
+         "fields": [
+          {
+           "name": "open_check_rate",
+           "expression": "MEASURE(`open_check_rate`)"
+          },
+          {
+           "name": "t_open_t",
+           "expression": "AVG(`open_t`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Open-Check Rate",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "Checks open 6 h or more, per 1,000 checks",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "open_check_rate",
+         "format": {
+          "type": "number-plain",
+          "decimalPlaces": {
+           "type": "exact",
+           "places": 2
+          }
+         },
+         "style": {
+          "rules": [
+           {
+            "condition": {
+             "operator": ">="
+            },
+            "foreground": "#E0A526"
+           },
+           {
+            "condition": {
+             "operator": "<="
+            },
+            "foreground": "#5E8C31"
+           }
+          ]
+         }
+        },
+        "target": {
+         "fieldName": "t_open_t",
+         "format": {
+          "type": "number-plain",
+          "decimalPlaces": {
+           "type": "exact",
+           "places": 2
+          }
+         },
+         "change": {
+          "type": "percent"
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 2,
+      "width": 3,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_08",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "pulse_kpis",
+         "fields": [
+          {
+           "name": "flag_rate",
+           "expression": "MEASURE(`flag_rate`)"
+          },
+          {
+           "name": "t_flag_t",
+           "expression": "AVG(`flag_t`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Flag Rate",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "Checks with a red flag \u00b7 the way into fraud",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "flag_rate",
+         "format": {
+          "type": "number-percent",
+          "decimalPlaces": {
+           "type": "exact",
+           "places": 2
+          }
+         },
+         "style": {
+          "rules": [
+           {
+            "condition": {
+             "operator": ">="
+            },
+            "foreground": "#E0A526"
+           },
+           {
+            "condition": {
+             "operator": "<="
+            },
+            "foreground": "#5E8C31"
+           }
+          ]
+         }
+        },
+        "target": {
+         "fieldName": "t_flag_t",
+         "format": {
+          "type": "number-percent",
+          "decimalPlaces": {
+           "type": "exact",
+           "places": 2
+          }
+         },
+         "change": {
+          "type": "percent"
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 9,
+      "y": 2,
+      "width": 3,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "bar_09",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "money_map",
+         "fields": [
+          {
+           "name": "item",
+           "expression": "`item`"
+          },
+          {
+           "name": "sum(usd)",
+           "expression": "SUM(`usd`)"
+          },
+          {
+           "name": "kind",
+           "expression": "`kind`"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "bar",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Food quality alone costs $467K in comps",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "x": {
+         "fieldName": "sum(usd)",
+         "displayName": "16 weeks",
+         "scale": {
+          "type": "quantitative"
+         },
+         "format": {
+          "type": "number-currency",
+          "currencyCode": "USD",
+          "abbreviation": "compact",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 1
+          }
+         }
+        },
+        "y": {
+         "fieldName": "item",
+         "displayName": " ",
+         "scale": {
+          "type": "categorical",
+          "sort": {
+           "by": "x-reversed"
+          }
+         }
+        },
+        "color": {
+         "fieldName": "kind",
+         "displayName": "Type",
+         "scale": {
+          "type": "categorical",
+          "mappings": [
+           {
+            "value": "Unplanned",
+            "color": {
+             "themeColorType": "selectionColor"
+            }
+           },
+           {
+            "value": "Planned",
+            "color": {
+             "themeColorType": "visualizationColors",
+             "position": 1
+            }
+           },
+           {
+            "value": "Staff benefit",
+            "color": "#E0A526"
+           },
+           {
+            "value": "Lost",
+            "color": {
+             "themeColorType": "visualizationColors",
+             "position": 9
+            }
+           }
+          ]
+         }
+        },
+        "label": {
+         "show": true
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 5,
+      "width": 6,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "bar_10",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "store_gap",
+         "fields": [
+          {
+           "name": "store",
+           "expression": "`store`"
+          },
+          {
+           "name": "sum(usd)",
+           "expression": "SUM(`usd`)"
+          },
+          {
+           "name": "lever",
+           "expression": "`lever`"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "bar",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Ten stores hold the biggest gaps",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "x": {
+         "fieldName": "sum(usd)",
+         "displayName": "Gap to the best quarter, 16 weeks",
+         "scale": {
+          "type": "quantitative"
+         },
+         "format": {
+          "type": "number-currency",
+          "currencyCode": "USD",
+          "abbreviation": "compact",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 1
+          }
+         }
+        },
+        "y": {
+         "fieldName": "store",
+         "displayName": " ",
+         "scale": {
+          "type": "categorical",
+          "sort": {
+           "by": "x-reversed"
+          }
+         }
+        },
+        "color": {
+         "fieldName": "lever",
+         "displayName": "Gap",
+         "scale": {
+          "type": "categorical",
+          "mappings": [
+           {
+            "value": "Comps & voids",
+            "color": {
+             "themeColorType": "selectionColor"
+            }
+           },
+           {
+            "value": "Walkouts",
+            "color": {
+             "themeColorType": "visualizationColors",
+             "position": 9
+            }
+           }
+          ]
+         }
+        },
+        "label": {
+         "show": true
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 5,
+      "width": 6,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "scatter_11",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "store_scatter",
+         "fields": [
+          {
+           "name": "gross_sales",
+           "expression": "`gross_sales`"
+          },
+          {
+           "name": "comp_void_rate",
+           "expression": "`comp_void_rate`"
+          },
+          {
+           "name": "flag_tier",
+           "expression": "`flag_tier`"
+          },
+          {
+           "name": "store",
+           "expression": "`store`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "scatter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Big or small, stores split on comps and voids",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "x": {
+         "fieldName": "gross_sales",
+         "displayName": "Store sales, 16 weeks",
+         "scale": {
+          "type": "quantitative"
+         }
+        },
+        "y": {
+         "fieldName": "comp_void_rate",
+         "displayName": "Comp & Void Rate",
+         "scale": {
+          "type": "quantitative"
+         },
+         "format": {
+          "type": "number-percent",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 1
+          }
+         }
+        },
+        "color": {
+         "fieldName": "flag_tier",
+         "displayName": "Fraud tier",
+         "scale": {
+          "type": "categorical",
+          "mappings": [
+           {
+            "value": "RED",
+            "color": "#C8102E"
+           },
+           {
+            "value": "AMBER",
+            "color": "#E0A526"
+           },
+           {
+            "value": "GREEN",
+            "color": "#5E8C31"
+           },
+           {
+            "value": "NOT_RANKED",
+            "color": "#BDBDBD"
+           }
+          ]
+         }
+        },
+        "extra": [
+         {
+          "fieldName": "store"
+         }
+        ]
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 11,
+      "width": 6,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "line_12",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "comp_void_weekly",
+         "fields": [
+          {
+           "name": "week_start",
+           "expression": "`week_start`"
+          },
+          {
+           "name": "rate",
+           "expression": "MEASURE(`rate`)"
+          },
+          {
+           "name": "part",
+           "expression": "`part`"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "line",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Service recovery comps drove the July climb; the rest stayed flat",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "x": {
+         "fieldName": "week_start",
+         "displayName": "Week",
+         "scale": {
+          "type": "temporal"
+         }
+        },
+        "y": {
+         "fieldName": "rate",
+         "displayName": "% of sales",
+         "scale": {
+          "type": "quantitative"
+         },
+         "format": {
+          "type": "number-percent",
+          "decimalPlaces": {
+           "type": "exact",
+           "places": 1
+          }
+         }
+        },
+        "color": {
+         "fieldName": "part",
+         "displayName": "Part",
+         "scale": {
+          "type": "categorical",
+          "mappings": [
+           {
+            "value": "1 \u00b7 Service recovery comps",
+            "color": "#7B4B2A"
+           },
+           {
+            "value": "2 \u00b7 Manager comps",
+            "color": {
+             "themeColorType": "visualizationColors",
+             "position": 2
+            }
+           },
+           {
+            "value": "3 \u00b7 Voids",
+            "color": {
+             "themeColorType": "visualizationColors",
+             "position": 9
+            }
+           }
+          ]
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 11,
+      "width": 6,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "text_13",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "### Service recovery comps\n\n",
+          "**$892K** \u00b7 Comp & Void Rate\n\n",
+          "Half is food quality (taste, temperature, kitchen errors); kitchen errors rose 31% in July. The new July menu item is comped about 1.6\u00d7 the menu average.\n\n",
+          "**Owner:** kitchen manager \u00b7 **First step:** weekly review of food-quality comps in the top 10 stores; retrain on the new item."
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 17,
+      "width": 3,
+      "height": 4
+     }
+    },
+    {
+     "widget": {
+      "name": "text_14",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "### Walkouts\n\n",
+          "**$103K**, 124 of 127 stores \u00b7 Walkout Rate\n\n",
+          "Guests leave without paying: a floor problem.\n\n",
+          "**Owner:** store GM \u00b7 **First step:** floor coverage at peak hours, store 174 first."
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 3,
+      "y": 17,
+      "width": 3,
+      "height": 4
+     }
+    },
+    {
+     "widget": {
+      "name": "text_15",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "### Checks left open 6 h+\n\n",
+          "**7,132 checks**, all 127 stores \u00b7 Open-Check Rate\n\n",
+          "Everywhere at once means a habit, not theft.\n\n",
+          "**Owner:** shift managers \u00b7 **First step:** close-out check in the shift checklist."
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 17,
+      "width": 3,
+      "height": 4
+     }
+    },
+    {
+     "widget": {
+      "name": "text_16",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "### <span style=\"color:#C8102E\">Then fraud</span>\n\n",
+          "**Flag Rate**\n\n",
+          "store 174, store 80, store 32 and store 54 lead this list and the fraud list.\n\n",
+          "**Next page:** this week's plan."
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 9,
+      "y": 17,
+      "width": 3,
+      "height": 4
+     }
+    }
+   ]
+  },
+  {
+   "name": "p1_week",
+   "displayName": "This week",
+   "pageType": "PAGE_TYPE_CANVAS",
+   "layoutVersion": "GRID_V1",
+   "layout": [
+    {
+     "widget": {
+      "name": "text_17",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "# <span style=\"color:#C8102E\">store 87 first: store controls hold 82% of what is at stake</span>  \n",
+          "**Hometown Pulse** \u00b7 this week's plan for the team's hours \u00b7 leads for review, never proof"
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 0,
+      "width": 10,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_18",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "action_summary",
+         "fields": [
+          {
+           "name": "sum(fix_actions)",
+           "expression": "SUM(`fix_actions`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Stores to fix",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "GM + POS admin \u00b7 $26.9K",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "sum(fix_actions)",
+         "format": {
+          "type": "number-plain",
+          "abbreviation": "none",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 0
+          }
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 2,
+      "width": 2,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_19",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "action_summary",
+         "fields": [
+          {
+           "name": "sum(review_actions)",
+           "expression": "SUM(`review_actions`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Servers to review",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "Loss prevention \u00b7 $2.9K",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "sum(review_actions)",
+         "format": {
+          "type": "number-plain",
+          "abbreviation": "none",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 0
+          }
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 2,
+      "y": 2,
+      "width": 2,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_20",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "action_summary",
+         "fields": [
+          {
+           "name": "sum(watch_actions)",
+           "expression": "SUM(`watch_actions`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Servers to watch",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "Store managers \u00b7 $3.0K",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "sum(watch_actions)",
+         "format": {
+          "type": "number-plain",
+          "abbreviation": "none",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 0
+          }
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 4,
+      "y": 2,
+      "width": 2,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_21",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "at_stake",
+         "fields": [
+          {
+           "name": "sum(at_stake_4w)",
+           "expression": "SUM(`at_stake_4w`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "At stake \u00b7 4 weeks",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "About $22K\u2013$40K",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "sum(at_stake_4w)",
+         "format": {
+          "type": "number-currency",
+          "currencyCode": "USD",
+          "abbreviation": "compact",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 1
+          }
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 2,
+      "width": 2,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "line_22",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "warsaw_vs_median",
+         "fields": [
+          {
+           "name": "week_start",
+           "expression": "`week_start`"
+          },
+          {
+           "name": "sum(self_approved_checks)",
+           "expression": "SUM(`self_approved_checks`)"
+          },
+          {
+           "name": "series",
+           "expression": "`series`"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "line",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Three stores self-approve every week; the median store never does",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "x": {
+         "fieldName": "week_start",
+         "displayName": "Week",
+         "scale": {
+          "type": "temporal"
+         }
+        },
+        "y": {
+         "fieldName": "sum(self_approved_checks)",
+         "displayName": "Self-approved checks",
+         "scale": {
+          "type": "quantitative"
+         }
+        },
+        "color": {
+         "fieldName": "series",
+         "displayName": "Line",
+         "scale": {
+          "type": "categorical",
+          "mappings": [
+           {
+            "value": "store 87 \u00b7 87",
+            "color": {
+             "themeColorType": "selectionColor"
+            }
+           },
+           {
+            "value": "store 1 \u00b7 1",
+            "color": "#7B4B2A"
+           },
+           {
+            "value": "store 141 \u00b7 141",
+            "color": "#E0A526"
+           },
+           {
+            "value": "Median store",
+            "color": {
+             "themeColorType": "visualizationColors",
+             "position": 9
+            }
+           }
+          ]
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 4,
+      "width": 6,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "bar_23",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "at_stake",
+         "fields": [
+          {
+           "name": "action_type",
+           "expression": "`action_type`"
+          },
+          {
+           "name": "sum(at_stake_4w)",
+           "expression": "SUM(`at_stake_4w`)"
+          },
+          {
+           "name": "action_type",
+           "expression": "`action_type`"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "bar",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Store fixes: 82% of the money at stake",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "x": {
+         "fieldName": "sum(at_stake_4w)",
+         "displayName": "At stake, 4 weeks",
+         "scale": {
+          "type": "quantitative"
+         },
+         "format": {
+          "type": "number-currency",
+          "currencyCode": "USD",
+          "abbreviation": "compact",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 1
+          }
+         }
+        },
+        "y": {
+         "fieldName": "action_type",
+         "displayName": " ",
+         "scale": {
+          "type": "categorical",
+          "sort": {
+           "by": "x-reversed"
+          }
+         }
+        },
+        "color": {
+         "fieldName": "action_type",
+         "displayName": "Action",
+         "scale": {
+          "type": "categorical",
+          "mappings": [
+           {
+            "value": "FIX CONTROL",
+            "color": {
+             "themeColorType": "selectionColor"
+            }
+           },
+           {
+            "value": "REVIEW",
+            "color": "#7B4B2A"
+           },
+           {
+            "value": "WATCH",
+            "color": {
+             "themeColorType": "visualizationColors",
+             "position": 9
+            }
+           }
+          ]
+         }
+        },
+        "label": {
+         "show": true
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 9,
+      "width": 6,
+      "height": 4
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_24",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "plan_summary",
+         "fields": [
+          {
+           "name": "sum(actions_in_plan)",
+           "expression": "SUM(`actions_in_plan`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Actions this week",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "Most money per hour first",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "sum(actions_in_plan)",
+         "format": {
+          "type": "number-plain",
+          "abbreviation": "none",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 0
+          }
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 10,
+      "width": 2,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_25",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "plan_summary",
+         "fields": [
+          {
+           "name": "sum(hours_in_plan)",
+           "expression": "SUM(`hours_in_plan`)"
+          },
+          {
+           "name": "t_capacity",
+           "expression": "AVG(`capacity`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Hours",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "vs team hours",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "sum(hours_in_plan)",
+         "format": {
+          "type": "number-plain",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 2
+          }
+         },
+         "style": {
+          "rules": [
+           {
+            "condition": {
+             "operator": ">="
+            },
+            "foreground": "#E0A526"
+           },
+           {
+            "condition": {
+             "operator": "<="
+            },
+            "foreground": "#5E8C31"
+           }
+          ]
+         }
+        },
+        "target": {
+         "fieldName": "t_capacity",
+         "format": {
+          "type": "number-plain",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 2
+          }
+         },
+         "change": {
+          "type": "percent"
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 2,
+      "y": 10,
+      "width": 2,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_26",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "plan_summary",
+         "fields": [
+          {
+           "name": "sum(expected_covered_4w)",
+           "expression": "SUM(`expected_covered_4w`)"
+          },
+          {
+           "name": "t_total_at_stake",
+           "expression": "AVG(`total_at_stake`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Covered",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "vs all at stake",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "sum(expected_covered_4w)",
+         "format": {
+          "type": "number-currency",
+          "currencyCode": "USD",
+          "abbreviation": "compact",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 1
+          }
+         },
+         "style": {
+          "rules": [
+           {
+            "condition": {
+             "operator": "<="
+            },
+            "foreground": "#E0A526"
+           },
+           {
+            "condition": {
+             "operator": ">="
+            },
+            "foreground": "#5E8C31"
+           }
+          ]
+         }
+        },
+        "target": {
+         "fieldName": "t_total_at_stake",
+         "format": {
+          "type": "number-currency",
+          "currencyCode": "USD",
+          "abbreviation": "compact",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 1
+          }
+         },
+         "change": {
+          "type": "percent"
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 4,
+      "y": 10,
+      "width": 2,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "table_27",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "action_plan",
+         "fields": [
+          {
+           "name": "plan_order",
+           "expression": "`plan_order`"
+          },
+          {
+           "name": "action_type",
+           "expression": "`action_type`"
+          },
+          {
+           "name": "location_name",
+           "expression": "`location_name`"
+          },
+          {
+           "name": "subject_id",
+           "expression": "`subject_id`"
+          },
+          {
+           "name": "expected_next_4_weeks",
+           "expression": "`expected_next_4_weeks`"
+          },
+          {
+           "name": "hours",
+           "expression": "`hours`"
+          },
+          {
+           "name": "why",
+           "expression": "`why`"
+          },
+          {
+           "name": "next_step",
+           "expression": "`next_step`"
+          }
+         ],
+         "disaggregated": true,
+         "orders": [
+          {
+           "direction": "ASC",
+           "expression": "`plan_order`"
+          }
+         ]
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "table",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "This week's plan",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "rowsPerPage": 11,
+       "encodings": {
+        "columns": [
+         {
+          "fieldName": "plan_order",
+          "displayName": "#"
+         },
+         {
+          "fieldName": "action_type",
+          "displayName": "Action",
+          "style": {
+           "type": "basic",
+           "rules": [
+            {
+             "condition": {
+              "operand": {
+               "type": "data-value",
+               "value": "REVIEW"
+              },
+              "operator": "="
+             },
+             "foreground": "#C8102E"
+            },
+            {
+             "condition": {
+              "operand": {
+               "type": "data-value",
+               "value": "FIX CONTROL"
+              },
+              "operator": "="
+             },
+             "foreground": "#7B4B2A"
+            },
+            {
+             "condition": {
+              "operand": {
+               "type": "data-value",
+               "value": "WATCH"
+              },
+              "operator": "="
+             },
+             "foreground": "#6B7280"
+            }
+           ]
+          }
+         },
+         {
+          "fieldName": "location_name",
+          "displayName": "Store"
+         },
+         {
+          "fieldName": "subject_id",
+          "displayName": "ID"
+         },
+         {
+          "fieldName": "expected_next_4_weeks",
+          "displayName": "At stake",
+          "format": {
+           "type": "number-currency",
+           "currencyCode": "USD",
+           "abbreviation": "none",
+           "decimalPlaces": {
+            "type": "exact",
+            "places": 0
+           }
+          }
+         },
+         {
+          "fieldName": "hours",
+          "displayName": "Hours",
+          "format": {
+           "type": "number-plain",
+           "decimalPlaces": {
+            "type": "max",
+            "places": 2
+           }
+          }
+         },
+         {
+          "fieldName": "why",
+          "displayName": "Why"
+         },
+         {
+          "fieldName": "next_step",
+          "displayName": "Next step"
+         }
+        ]
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 4,
+      "width": 6,
+      "height": 5
+     }
+    },
+    {
+     "widget": {
+      "name": "param_capacity_hours",
+      "queries": [
+       {
+        "name": "param_action_plan_capacity_hours",
+        "query": {
+         "datasetName": "action_plan",
+         "parameters": [
+          {
+           "name": "capacity_hours",
+           "keyword": "capacity_hours"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "param_plan_summary_capacity_hours",
+        "query": {
+         "datasetName": "plan_summary",
+         "parameters": [
+          {
+           "name": "capacity_hours",
+           "keyword": "capacity_hours"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "filter-single-select",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Team hours",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "fields": [
+         {
+          "parameterName": "capacity_hours",
+          "queryName": "param_action_plan_capacity_hours"
+         },
+         {
+          "parameterName": "capacity_hours",
+          "queryName": "param_plan_summary_capacity_hours"
+         }
+        ]
+       }
+      }
+     },
+     "position": {
+      "x": 8,
+      "y": 2,
+      "width": 1,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "param_fix_hours",
+      "queries": [
+       {
+        "name": "param_action_plan_fix_hours",
+        "query": {
+         "datasetName": "action_plan",
+         "parameters": [
+          {
+           "name": "fix_hours",
+           "keyword": "fix_hours"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "param_plan_summary_fix_hours",
+        "query": {
+         "datasetName": "plan_summary",
+         "parameters": [
+          {
+           "name": "fix_hours",
+           "keyword": "fix_hours"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "filter-single-select",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Hours / fix",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "fields": [
+         {
+          "parameterName": "fix_hours",
+          "queryName": "param_action_plan_fix_hours"
+         },
+         {
+          "parameterName": "fix_hours",
+          "queryName": "param_plan_summary_fix_hours"
+         }
+        ]
+       }
+      }
+     },
+     "position": {
+      "x": 9,
+      "y": 2,
+      "width": 1,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "param_review_hours",
+      "queries": [
+       {
+        "name": "param_action_plan_review_hours",
+        "query": {
+         "datasetName": "action_plan",
+         "parameters": [
+          {
+           "name": "review_hours",
+           "keyword": "review_hours"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "param_plan_summary_review_hours",
+        "query": {
+         "datasetName": "plan_summary",
+         "parameters": [
+          {
+           "name": "review_hours",
+           "keyword": "review_hours"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "filter-single-select",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Hours / review",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "fields": [
+         {
+          "parameterName": "review_hours",
+          "queryName": "param_action_plan_review_hours"
+         },
+         {
+          "parameterName": "review_hours",
+          "queryName": "param_plan_summary_review_hours"
+         }
+        ]
+       }
+      }
+     },
+     "position": {
+      "x": 10,
+      "y": 2,
+      "width": 1,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "param_watch_hours",
+      "queries": [
+       {
+        "name": "param_action_plan_watch_hours",
+        "query": {
+         "datasetName": "action_plan",
+         "parameters": [
+          {
+           "name": "watch_hours",
+           "keyword": "watch_hours"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "param_plan_summary_watch_hours",
+        "query": {
+         "datasetName": "plan_summary",
+         "parameters": [
+          {
+           "name": "watch_hours",
+           "keyword": "watch_hours"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "filter-single-select",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Hours / watch",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "fields": [
+         {
+          "parameterName": "watch_hours",
+          "queryName": "param_action_plan_watch_hours"
+         },
+         {
+          "parameterName": "watch_hours",
+          "queryName": "param_plan_summary_watch_hours"
+         }
+        ]
+       }
+      }
+     },
+     "position": {
+      "x": 11,
+      "y": 2,
+      "width": 1,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "text_28",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "### Fix the controls\n\n",
+          "**18 stores** \u00b7 $26.9K at stake\n\n",
+          "store 87, store 1, store 141: a second manager's PIN on self-approvals. The rest: a reason on every comp, reviewed each morning.\n\n",
+          "**Owner:** store GM + POS admin"
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 13,
+      "width": 3,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "text_29",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "### Review\n\n",
+          "**52 servers** \u00b7 $2.9K at stake\n\n",
+          "Start with the 8 servers all three methods agree on, checks attached. A lead, never proof.\n\n",
+          "**Owner:** loss prevention"
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 3,
+      "y": 13,
+      "width": 3,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "text_30",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "### Watch\n\n",
+          "**80 servers** \u00b7 $3.0K at stake\n\n",
+          "Coach, never accuse. Escalate to review only if it keeps rising.\n\n",
+          "**Owner:** store managers"
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 13,
+      "width": 3,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "text_31",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "### <span style=\"color:#C8102E\">Pilot: 4 weeks</span>\n\n",
+          "**5 stores vs 5 comparison stores**\n\n",
+          "Success: store 87's line falls to the median store (0) within 2 weeks; if not, the district manager steps in.\n\n",
+          "**Owner:** BI team measures"
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 9,
+      "y": 13,
+      "width": 3,
+      "height": 3
+     }
+    }
+   ]
+  },
+  {
+   "name": "p2_where_who",
+   "displayName": "Where and who",
+   "pageType": "PAGE_TYPE_CANVAS",
+   "layoutVersion": "GRID_V1",
+   "layout": [
+    {
+     "widget": {
+      "name": "text_32",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "# <span style=\"color:#C8102E\">Review starts with 8 servers that three methods agree on</span>  \n",
+          "**Hometown Pulse** \u00b7 each server compared with their own store's servers \u00b7 leads for review, never proof"
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 0,
+      "width": 8,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "filter_33",
+      "queries": [
+       {
+        "name": "f_priority_review_list",
+        "query": {
+         "datasetName": "review_list",
+         "fields": [
+          {
+           "name": "priority",
+           "expression": "`priority`"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "f_priority_forest_servers",
+        "query": {
+         "datasetName": "forest_servers",
+         "fields": [
+          {
+           "name": "priority",
+           "expression": "`priority`"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "filter-multi-select",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Priority",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "fields": [
+         {
+          "fieldName": "priority",
+          "queryName": "f_priority_review_list"
+         },
+         {
+          "fieldName": "priority",
+          "queryName": "f_priority_forest_servers"
+         }
+        ]
+       }
+      }
+     },
+     "position": {
+      "x": 8,
+      "y": 0,
+      "width": 1,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "filter_34",
+      "queries": [
+       {
+        "name": "f_location_name_review_list",
+        "query": {
+         "datasetName": "review_list",
+         "fields": [
+          {
+           "name": "location_name",
+           "expression": "`location_name`"
+          }
+         ],
+         "disaggregated": false
+        }
+       },
+       {
+        "name": "f_location_name_forest_servers",
+        "query": {
+         "datasetName": "forest_servers",
+         "fields": [
+          {
+           "name": "location_name",
+           "expression": "`location_name`"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "filter-multi-select",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Store",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "fields": [
+         {
+          "fieldName": "location_name",
+          "queryName": "f_location_name_review_list"
+         },
+         {
+          "fieldName": "location_name",
+          "queryName": "f_location_name_forest_servers"
+         }
+        ]
+       }
+      }
+     },
+     "position": {
+      "x": 9,
+      "y": 0,
+      "width": 1,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_35",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "who_kpis",
+         "fields": [
+          {
+           "name": "sum(p1_servers)",
+           "expression": "SUM(`p1_servers`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "P1 servers",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "All three methods agree",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "sum(p1_servers)",
+         "format": {
+          "type": "number-plain",
+          "abbreviation": "none",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 0
+          }
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 2,
+      "width": 3,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_36",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "who_kpis",
+         "fields": [
+          {
+           "name": "sum(p2_servers)",
+           "expression": "SUM(`p2_servers`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "P2 servers",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "Two methods agree",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "sum(p2_servers)",
+         "format": {
+          "type": "number-plain",
+          "abbreviation": "none",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 0
+          }
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 3,
+      "y": 2,
+      "width": 3,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_37",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "who_kpis",
+         "fields": [
+          {
+           "name": "sum(red_stores)",
+           "expression": "SUM(`red_stores`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "RED stores",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "Of 127 \u00b7 vs the chain median",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "sum(red_stores)",
+         "format": {
+          "type": "number-plain",
+          "abbreviation": "none",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 0
+          }
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 2,
+      "width": 3,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_38",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "who_kpis",
+         "fields": [
+          {
+           "name": "sum(red_servers)",
+           "expression": "SUM(`red_servers`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "RED servers",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "Of 2,787 ranked \u00b7 vs store peers",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "sum(red_servers)",
+         "format": {
+          "type": "number-plain",
+          "abbreviation": "none",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 0
+          }
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 9,
+      "y": 2,
+      "width": 3,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "pivot_39",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "store_flag_heatmap",
+         "fields": [
+          {
+           "name": "store",
+           "expression": "`store`"
+          },
+          {
+           "name": "red_flag",
+           "expression": "`red_flag`"
+          },
+          {
+           "name": "sum(per_1000_checks)",
+           "expression": "SUM(`per_1000_checks`)"
+          }
+         ],
+         "disaggregated": false,
+         "cubeGroupingSets": {
+          "sets": [
+           {
+            "fieldNames": [
+             "store"
+            ]
+           },
+           {
+            "fieldNames": [
+             "red_flag"
+            ]
+           }
+          ]
+         },
+         "orders": [
+          {
+           "direction": "ASC",
+           "expression": "`store`"
+          },
+          {
+           "direction": "ASC",
+           "expression": "`red_flag`"
+          }
+         ]
+        }
+       }
+      ],
+      "spec": {
+       "version": 4,
+       "widgetType": "pivot",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Each store fails in its own way",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "rows": {
+         "fields": [
+          {
+           "fieldName": "store",
+           "displayName": "Store",
+           "scale": {
+            "type": "categorical"
+           }
+          }
+         ]
+        },
+        "columns": {
+         "fields": [
+          {
+           "fieldName": "red_flag",
+           "displayName": "Red flag",
+           "scale": {
+            "type": "categorical"
+           }
+          }
+         ]
+        },
+        "cells": {
+         "displayAs": "rows",
+         "fields": [
+          {
+           "fieldName": "sum(per_1000_checks)",
+           "cellType": "text",
+           "displayName": "Per 1,000 checks",
+           "format": {
+            "type": "number-plain",
+            "decimalPlaces": {
+             "type": "max",
+             "places": 1
+            }
+           },
+           "contentAlignment": "center",
+           "style": {
+            "type": "color-scale",
+            "colorScale": {
+             "scale": {
+              "type": "quantitative"
+             }
+            }
+           }
+          }
+         ]
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 4,
+      "width": 6,
+      "height": 7
+     }
+    },
+    {
+     "widget": {
+      "name": "table_40",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "review_list",
+         "fields": [
+          {
+           "name": "priority",
+           "expression": "`priority`"
+          },
+          {
+           "name": "server_employee_id",
+           "expression": "`server_employee_id`"
+          },
+          {
+           "name": "location_name",
+           "expression": "`location_name`"
+          },
+          {
+           "name": "flagged_by",
+           "expression": "`flagged_by`"
+          },
+          {
+           "name": "times_store_peers",
+           "expression": "`times_store_peers`"
+          },
+          {
+           "name": "discount_given",
+           "expression": "`discount_given`"
+          },
+          {
+           "name": "discount_expected_by_forest",
+           "expression": "`discount_expected_by_forest`"
+          },
+          {
+           "name": "discount_above_expected",
+           "expression": "`discount_above_expected`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "table",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Review list \u00b7 P1 and P2",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "rowsPerPage": 10,
+       "encodings": {
+        "columns": [
+         {
+          "fieldName": "priority",
+          "displayName": "Priority"
+         },
+         {
+          "fieldName": "server_employee_id",
+          "displayName": "Server ID"
+         },
+         {
+          "fieldName": "location_name",
+          "displayName": "Store"
+         },
+         {
+          "fieldName": "flagged_by",
+          "displayName": "Flagged by"
+         },
+         {
+          "fieldName": "times_store_peers",
+          "displayName": "\u00d7 peers"
+         },
+         {
+          "fieldName": "discount_given",
+          "displayName": "Given",
+          "format": {
+           "type": "number-currency",
+           "currencyCode": "USD",
+           "abbreviation": "none",
+           "decimalPlaces": {
+            "type": "exact",
+            "places": 0
+           }
+          }
+         },
+         {
+          "fieldName": "discount_expected_by_forest",
+          "displayName": "Normal",
+          "format": {
+           "type": "number-currency",
+           "currencyCode": "USD",
+           "abbreviation": "none",
+           "decimalPlaces": {
+            "type": "exact",
+            "places": 0
+           }
+          }
+         },
+         {
+          "fieldName": "discount_above_expected",
+          "displayName": "Above normal",
+          "format": {
+           "type": "number-currency",
+           "currencyCode": "USD",
+           "abbreviation": "none",
+           "decimalPlaces": {
+            "type": "exact",
+            "places": 0
+           }
+          }
+         }
+        ]
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 4,
+      "width": 6,
+      "height": 7
+     }
+    },
+    {
+     "widget": {
+      "name": "scatter_41",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "forest_servers",
+         "fields": [
+          {
+           "name": "discount_expected_by_forest",
+           "expression": "`discount_expected_by_forest`"
+          },
+          {
+           "name": "discount_given",
+           "expression": "`discount_given`"
+          },
+          {
+           "name": "priority",
+           "expression": "`priority`"
+          },
+          {
+           "name": "server_employee_id",
+           "expression": "`server_employee_id`"
+          },
+          {
+           "name": "location_name",
+           "expression": "`location_name`"
+          }
+         ],
+         "disaggregated": true
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "scatter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "P1 servers give far more than the forest expects",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "x": {
+         "fieldName": "discount_expected_by_forest",
+         "displayName": "Normal for their checks (forest), $",
+         "scale": {
+          "type": "quantitative"
+         }
+        },
+        "y": {
+         "fieldName": "discount_given",
+         "displayName": "Given, $",
+         "scale": {
+          "type": "quantitative"
+         }
+        },
+        "color": {
+         "fieldName": "priority",
+         "displayName": "Priority",
+         "scale": {
+          "type": "categorical",
+          "mappings": [
+           {
+            "value": "P1 \u00b7 all three agree",
+            "color": {
+             "themeColorType": "selectionColor"
+            }
+           },
+           {
+            "value": "P2 \u00b7 two methods",
+            "color": "#7B4B2A"
+           },
+           {
+            "value": "P3 \u00b7 one method",
+            "color": "#E0A526"
+           },
+           {
+            "value": "none",
+            "color": {
+             "themeColorType": "visualizationColors",
+             "position": 9
+            }
+           }
+          ]
+         }
+        },
+        "extra": [
+         {
+          "fieldName": "server_employee_id"
+         },
+         {
+          "fieldName": "location_name"
+         }
+        ]
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 11,
+      "width": 6,
+      "height": 7
+     }
+    },
+    {
+     "widget": {
+      "name": "sankey_42",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "method_flow",
+         "fields": [
+          {
+           "name": "method",
+           "expression": "`method`"
+          },
+          {
+           "name": "priority",
+           "expression": "`priority`"
+          },
+          {
+           "name": "sum(servers)",
+           "expression": "SUM(`servers`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 1,
+       "widgetType": "sankey",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Method \u2192 priority",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "sum(servers)"
+        },
+        "stages": [
+         {
+          "fieldName": "method"
+         },
+         {
+          "fieldName": "priority"
+         }
+        ]
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 11,
+      "width": 6,
+      "height": 7
+     }
+    },
+    {
+     "widget": {
+      "name": "text_43",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "### <span style=\"color:#C8102E\">Review P1 first</span>\n\n",
+          "**8 servers** \u00b7 all three methods agree\n\n",
+          "Loss prevention opens the checks behind each lead on The proof page.\n\n",
+          "**Owner:** loss prevention"
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 18,
+      "width": 4,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "text_44",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "### Watch: coach, never accuse\n\n",
+          "**80 servers** likely to become high-risk in 4 weeks\n\n",
+          "Ask Genie: *show the watch list for store 87*.\n\n",
+          "**Owner:** store managers"
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 4,
+      "y": 18,
+      "width": 4,
+      "height": 3
+     }
+    },
+    {
+     "widget": {
+      "name": "text_45",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "### IDs only, by design\n\n",
+          "**No names anywhere**\n\n",
+          "The store manager knows who an ID is; the tool doesn't need to.\n\n",
+          "**Guardrail:** leads for review, never proof"
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 8,
+      "y": 18,
+      "width": 4,
+      "height": 3
+     }
+    }
+   ]
+  },
+  {
+   "name": "p3_proof",
+   "displayName": "The proof",
+   "pageType": "PAGE_TYPE_CANVAS",
+   "layoutVersion": "GRID_V1",
+   "layout": [
+    {
+     "widget": {
+      "name": "text_46",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "# <span style=\"color:#C8102E\">Servers only our rules caught give 43% more than normal</span>  \n",
+          "**Hometown Pulse** \u00b7 no fraud labels exist, so we test on data the methods never saw \u00b7 relation, not proof"
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 0,
+      "width": 8,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "filter_47",
+      "queries": [
+       {
+        "name": "f_location_name_flagged_checks",
+        "query": {
+         "datasetName": "flagged_checks",
+         "fields": [
+          {
+           "name": "location_name",
+           "expression": "`location_name`"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "filter-multi-select",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Store",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "fields": [
+         {
+          "fieldName": "location_name",
+          "queryName": "f_location_name_flagged_checks"
+         }
+        ]
+       }
+      }
+     },
+     "position": {
+      "x": 8,
+      "y": 0,
+      "width": 1,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "filter_48",
+      "queries": [
+       {
+        "name": "f_server_employee_id_flagged_checks",
+        "query": {
+         "datasetName": "flagged_checks",
+         "fields": [
+          {
+           "name": "server_employee_id",
+           "expression": "`server_employee_id`"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "filter-multi-select",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Server",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "fields": [
+         {
+          "fieldName": "server_employee_id",
+          "queryName": "f_server_employee_id_flagged_checks"
+         }
+        ]
+       }
+      }
+     },
+     "position": {
+      "x": 9,
+      "y": 0,
+      "width": 1,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_49",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "dq",
+         "fields": [
+          {
+           "name": "sum(total_checks)",
+           "expression": "SUM(`total_checks`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Checks analysed",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "Apr 28 \u2013 Aug 20, 2026",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "sum(total_checks)",
+         "format": {
+          "type": "number-plain",
+          "abbreviation": "none",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 0
+          }
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 2,
+      "width": 3,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_50",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "dq",
+         "fields": [
+          {
+           "name": "sum(duplicate_check_keys)",
+           "expression": "SUM(`duplicate_check_keys`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Duplicates",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "Unique check keys",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "sum(duplicate_check_keys)",
+         "format": {
+          "type": "number-plain",
+          "abbreviation": "none",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 0
+          }
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 3,
+      "y": 2,
+      "width": 3,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_51",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "dq",
+         "fields": [
+          {
+           "name": "sum(quarantined_checks)",
+           "expression": "SUM(`quarantined_checks`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Rejected checks",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "By the quality rules",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "sum(quarantined_checks)",
+         "format": {
+          "type": "number-plain",
+          "abbreviation": "none",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 0
+          }
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 2,
+      "width": 3,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "counter_52",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "dq",
+         "fields": [
+          {
+           "name": "sum(orphan_server_pct)",
+           "expression": "SUM(`orphan_server_pct`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "counter",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Checks with no server",
+         "fields": []
+        },
+        "showDescription": true,
+        "description": {
+         "value": "Kept, never ranked",
+         "fields": []
+        }
+       },
+       "encodings": {
+        "value": {
+         "fieldName": "sum(orphan_server_pct)",
+         "format": {
+          "type": "number-percent",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 1
+          }
+         }
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 9,
+      "y": 2,
+      "width": 3,
+      "height": 2
+     }
+    },
+    {
+     "widget": {
+      "name": "bar_53",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "above_normal_by_priority",
+         "fields": [
+          {
+           "name": "priority",
+           "expression": "`priority`"
+          },
+          {
+           "name": "avg(given_vs_expected)",
+           "expression": "AVG(`given_vs_expected`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "bar",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Given \u00f7 normal",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "x": {
+         "fieldName": "priority",
+         "displayName": " ",
+         "scale": {
+          "type": "categorical"
+         }
+        },
+        "y": {
+         "fieldName": "avg(given_vs_expected)",
+         "displayName": "Given \u00f7 normal",
+         "scale": {
+          "type": "quantitative"
+         },
+         "format": {
+          "type": "number-plain",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 2
+          }
+         }
+        },
+        "label": {
+         "show": true
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       },
+       "mark": {
+        "colors": [
+         "#7B4B2A"
+        ]
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 4,
+      "width": 4,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "funnel_54",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "review_funnel",
+         "fields": [
+          {
+           "name": "stage",
+           "expression": "`stage`"
+          },
+          {
+           "name": "sum(servers)",
+           "expression": "SUM(`servers`)"
+          },
+          {
+           "name": "min(step)",
+           "expression": "MIN(`step`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "funnel",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Review funnel",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "x": {
+         "fieldName": "sum(servers)",
+         "scale": {
+          "type": "quantitative"
+         },
+         "format": {
+          "type": "number-plain",
+          "abbreviation": "none",
+          "decimalPlaces": {
+           "type": "max",
+           "places": 0
+          }
+         },
+         "axis": {
+          "title": "Servers"
+         }
+        },
+        "y": {
+         "fieldName": "stage",
+         "scale": {
+          "type": "categorical",
+          "sort": {
+           "by": "x-reversed"
+          }
+         },
+         "axis": {
+          "title": ""
+         }
+        },
+        "label": {
+         "show": true
+        }
+       },
+       "mark": {
+        "colors": [
+         "#7B4B2A"
+        ]
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 4,
+      "y": 4,
+      "width": 4,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "bar_55",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "forest_drivers",
+         "fields": [
+          {
+           "name": "driver",
+           "expression": "`driver`"
+          },
+          {
+           "name": "sum(usd_per_check)",
+           "expression": "SUM(`usd_per_check`)"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "bar",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "What makes a discount normal",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "x": {
+         "fieldName": "sum(usd_per_check)",
+         "displayName": "$ per check (SHAP)",
+         "scale": {
+          "type": "quantitative"
+         }
+        },
+        "y": {
+         "fieldName": "driver",
+         "displayName": " ",
+         "scale": {
+          "type": "categorical",
+          "sort": {
+           "by": "x-reversed"
+          }
+         }
+        },
+        "label": {
+         "show": true
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       },
+       "mark": {
+        "colors": [
+         "#7B4B2A"
+        ]
+       }
+      }
+     },
+     "position": {
+      "x": 8,
+      "y": 4,
+      "width": 4,
+      "height": 6
+     }
+    },
+    {
+     "widget": {
+      "name": "text_56",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "### Forest vs today\n\n",
+          "**Wins 3 of 4** on unseen August\n\n",
+          "Smaller error per check ($1.56 vs $1.68); ranks servers slightly worse July \u2192 August.\n\n",
+          "**Use:** challenger, re-run daily"
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 10,
+      "width": 3,
+      "height": 4
+     }
+    },
+    {
+     "widget": {
+      "name": "text_57",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "### Watch-list test\n\n",
+          "**8.5\u00d7 better than chance**\n\n",
+          "On Jul 20, never seen: 26% of the rule's top 50 really became high-discount servers the next month.\n\n",
+          "**Use:** the watch list"
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 3,
+      "y": 10,
+      "width": 3,
+      "height": 4
+     }
+    },
+    {
+     "widget": {
+      "name": "text_58",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "### Stable, not noise\n\n",
+          "**0.90** split-half agreement\n\n",
+          "85 of 88 RED servers stay beyond chance; stores stay high-risk 80% of the time, servers 26%.\n\n",
+          "**Use:** stores first"
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 6,
+      "y": 10,
+      "width": 3,
+      "height": 4
+     }
+    },
+    {
+     "widget": {
+      "name": "text_59",
+      "spec": {
+       "widgetType": "text",
+       "version": 1,
+       "encodings": {
+        "text": {
+         "lines": [
+          "### <span style=\"color:#C8102E\">Not measured yet</span>\n\n",
+          "**The confirmed hit rate**\n\n",
+          "The BI team labels the 60-check audit sample below; that turns every flag into a measured hit rate.\n\n",
+          "**Owner:** BI team"
+         ],
+         "fields": []
+        }
+       }
+      }
+     },
+     "position": {
+      "x": 9,
+      "y": 10,
+      "width": 3,
+      "height": 4
+     }
+    },
+    {
+     "widget": {
+      "name": "table_60",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "flagged_checks",
+         "fields": [
+          {
+           "name": "business_date",
+           "expression": "`business_date`"
+          },
+          {
+           "name": "location_name",
+           "expression": "`location_name`"
+          },
+          {
+           "name": "server_employee_id",
+           "expression": "`server_employee_id`"
+          },
+          {
+           "name": "check_id",
+           "expression": "`check_id`"
+          },
+          {
+           "name": "flags",
+           "expression": "`flags`"
+          },
+          {
+           "name": "money_questioned",
+           "expression": "`money_questioned`"
+          },
+          {
+           "name": "minutes_open",
+           "expression": "`minutes_open`"
+          }
+         ],
+         "disaggregated": true,
+         "orders": [
+          {
+           "direction": "DESC",
+           "expression": "`flag_points`"
+          }
+         ]
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "table",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "The exact checks \u00b7 strongest evidence first",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "rowsPerPage": 12,
+       "encodings": {
+        "columns": [
+         {
+          "fieldName": "business_date",
+          "displayName": "Date"
+         },
+         {
+          "fieldName": "location_name",
+          "displayName": "Store"
+         },
+         {
+          "fieldName": "server_employee_id",
+          "displayName": "Server ID"
+         },
+         {
+          "fieldName": "check_id",
+          "displayName": "Check"
+         },
+         {
+          "fieldName": "flags",
+          "displayName": "Red flags"
+         },
+         {
+          "fieldName": "money_questioned",
+          "displayName": "$ questioned",
+          "format": {
+           "type": "number-currency",
+           "currencyCode": "USD",
+           "abbreviation": "none",
+           "decimalPlaces": {
+            "type": "exact",
+            "places": 0
+           }
+          }
+         },
+         {
+          "fieldName": "minutes_open",
+          "displayName": "Minutes open"
+         }
+        ]
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 14,
+      "width": 8,
+      "height": 8
+     }
+    },
+    {
+     "widget": {
+      "name": "bar_61",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "flag_mix",
+         "fields": [
+          {
+           "name": "red_flag",
+           "expression": "`red_flag`"
+          },
+          {
+           "name": "sum(checks_flagged)",
+           "expression": "SUM(`checks_flagged`)"
+          },
+          {
+           "name": "family",
+           "expression": "`family`"
+          }
+         ],
+         "disaggregated": false
+        }
+       }
+      ],
+      "spec": {
+       "version": 3,
+       "widgetType": "bar",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "What the 13 red flags catch",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "x": {
+         "fieldName": "sum(checks_flagged)",
+         "displayName": "Checks",
+         "scale": {
+          "type": "quantitative"
+         }
+        },
+        "y": {
+         "fieldName": "red_flag",
+         "displayName": " ",
+         "scale": {
+          "type": "categorical",
+          "sort": {
+           "by": "x-reversed"
+          }
+         }
+        },
+        "color": {
+         "fieldName": "family",
+         "displayName": "Family",
+         "scale": {
+          "type": "categorical",
+          "mappings": [
+           {
+            "value": "DISCOUNTS",
+            "color": "#7B4B2A"
+           },
+           {
+            "value": "VOIDS",
+            "color": "#44546A"
+           },
+           {
+            "value": "PAYMENTS_TIPS",
+            "color": "#E0A526"
+           },
+           {
+            "value": "CHECK_HANDLING",
+            "color": "#B9A89A"
+           }
+          ]
+         }
+        },
+        "label": {
+         "show": true
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 8,
+      "y": 14,
+      "width": 4,
+      "height": 8
+     }
+    },
+    {
+     "widget": {
+      "name": "pivot_62",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "when_heatmap",
+         "fields": [
+          {
+           "name": "weekday",
+           "expression": "`weekday`"
+          },
+          {
+           "name": "hour",
+           "expression": "`hour`"
+          },
+          {
+           "name": "sum(pct_flagged)",
+           "expression": "SUM(`pct_flagged`)"
+          }
+         ],
+         "disaggregated": false,
+         "cubeGroupingSets": {
+          "sets": [
+           {
+            "fieldNames": [
+             "weekday"
+            ]
+           },
+           {
+            "fieldNames": [
+             "hour"
+            ]
+           }
+          ]
+         },
+         "orders": [
+          {
+           "direction": "ASC",
+           "expression": "`weekday`"
+          },
+          {
+           "direction": "ASC",
+           "expression": "`hour`"
+          }
+         ]
+        }
+       }
+      ],
+      "spec": {
+       "version": 4,
+       "widgetType": "pivot",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Late nights carry the most flags",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "encodings": {
+        "rows": {
+         "fields": [
+          {
+           "fieldName": "weekday",
+           "displayName": "Day",
+           "scale": {
+            "type": "categorical"
+           }
+          }
+         ]
+        },
+        "columns": {
+         "fields": [
+          {
+           "fieldName": "hour",
+           "displayName": "Hour",
+           "scale": {
+            "type": "categorical"
+           }
+          }
+         ]
+        },
+        "cells": {
+         "displayAs": "rows",
+         "fields": [
+          {
+           "fieldName": "sum(pct_flagged)",
+           "cellType": "text",
+           "displayName": "% flagged",
+           "format": {
+            "type": "number-plain",
+            "decimalPlaces": {
+             "type": "max",
+             "places": 1
+            }
+           },
+           "contentAlignment": "center",
+           "style": {
+            "type": "color-scale",
+            "colorScale": {
+             "scale": {
+              "type": "quantitative"
+             }
+            }
+           }
+          }
+         ]
+        }
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 0,
+      "y": 22,
+      "width": 7,
+      "height": 7
+     }
+    },
+    {
+     "widget": {
+      "name": "table_63",
+      "queries": [
+       {
+        "name": "main_query",
+        "query": {
+         "datasetName": "audit_sample",
+         "fields": [
+          {
+           "name": "stratum",
+           "expression": "`stratum`"
+          },
+          {
+           "name": "business_date",
+           "expression": "`business_date`"
+          },
+          {
+           "name": "location_id",
+           "expression": "`location_id`"
+          },
+          {
+           "name": "check_id",
+           "expression": "`check_id`"
+          },
+          {
+           "name": "flags",
+           "expression": "`flags`"
+          },
+          {
+           "name": "review_outcome",
+           "expression": "`review_outcome`"
+          }
+         ],
+         "disaggregated": true,
+         "orders": [
+          {
+           "direction": "ASC",
+           "expression": "`stratum`"
+          },
+          {
+           "direction": "ASC",
+           "expression": "`draw_rank`"
+          }
+         ]
+        }
+       }
+      ],
+      "spec": {
+       "version": 2,
+       "widgetType": "table",
+       "frame": {
+        "showTitle": true,
+        "title": {
+         "value": "Audit sample: 60 checks to label",
+         "fields": []
+        },
+        "showDescription": false
+       },
+       "rowsPerPage": 8,
+       "encodings": {
+        "columns": [
+         {
+          "fieldName": "stratum",
+          "displayName": "Group"
+         },
+         {
+          "fieldName": "business_date",
+          "displayName": "Date"
+         },
+         {
+          "fieldName": "location_id",
+          "displayName": "Store"
+         },
+         {
+          "fieldName": "check_id",
+          "displayName": "Check"
+         },
+         {
+          "fieldName": "flags",
+          "displayName": "Flags"
+         },
+         {
+          "fieldName": "review_outcome",
+          "displayName": "Outcome"
+         }
+        ]
+       },
+       "data": {
+        "queryName": "main_query"
+       }
+      }
+     },
+     "position": {
+      "x": 7,
+      "y": 22,
+      "width": 5,
+      "height": 7
+     }
+    }
+   ]
+  }
+ ],
+ "uiSettings": {
+  "theme": {
+   "canvasBackgroundColor": {
+    "light": "#FAF6F0",
+    "dark": "#1F272D"
+   },
+   "widgetBackgroundColor": {
+    "light": "#FFFFFF",
+    "dark": "#11171C"
+   },
+   "widgetBorderColor": {
+    "light": "#E8E0D5"
+   },
+   "fontColor": {
+    "light": "#2B2B2B",
+    "dark": "#E8ECF0"
+   },
+   "selectionColor": {
+    "light": "#C8102E",
+    "dark": "#8ACAFF"
+   },
+   "visualizationColors": [
+    "#7B4B2A",
+    "#E0A526",
+    "#44546A",
+    "#5E8C31",
+    "#B9A89A",
+    "#B07A4F",
+    "#8C6D5A",
+    "#D9B99B",
+    "#6B7280",
+    "#A3A3A3"
+   ],
+   "widgetHeaderAlignment": "LEFT",
+   "widgetCornerRadius": 8,
+   "widgetShadow": 20,
+   "fontSettings": {
+    "base": {
+     "fontColor": {
+      "light": "#2B2B2B",
+      "dark": "#E8ECF0"
+     }
+    },
+    "widgetTitle": {
+     "fontSize": 15,
+     "fontColor": {
+      "light": "#7B1E24"
+     }
+    },
+    "widgetDescription": {
+     "fontColor": {
+      "light": "#6B6B6B"
+     },
+     "fontSize": 12
+    },
+    "fieldTitle": {
+     "fontSize": 12
+    }
+   }
+  },
+  "applyModeEnabled": false
+ }
+}

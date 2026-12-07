@@ -1,0 +1,23 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "The 10 servers all 3 methods agree on: staff discount the forest expects for their checks (grey) vs what they gave (red). Dataset: p1_servers. Fields: server_label, expected, given, above_normal, times_label.",
+  "data": {"name": "databricks_query"},
+  "width": "container",
+  "height": "container",
+  "config": {"view": {"stroke": null}, "axis": {"labelColor": "#2B2B2B", "titleColor": "#6B6B6B", "gridColor": "#EFEAE3", "domain": false, "ticks": false}},
+  "encoding": {
+    "y": {"field": "server_label", "type": "nominal", "sort": {"field": "above_normal", "order": "descending"}, "title": null, "axis": {"labelFontSize": 12, "labelLimit": 220}}
+  },
+  "layer": [
+    {"mark": {"type": "rule", "strokeWidth": 3, "color": "#E8E0D5"},
+     "encoding": {"x": {"field": "expected", "type": "quantitative", "title": "Staff discount over 115 days ($)", "axis": {"format": "$,.0f"}}, "x2": {"field": "given"}}},
+    {"mark": {"type": "circle", "size": 140, "color": "#9E9E9E", "opacity": 1},
+     "encoding": {"x": {"field": "expected", "type": "quantitative"},
+                  "tooltip": [{"field": "server_label", "title": "Server"}, {"field": "expected", "title": "Normal for their checks", "format": "$,.0f"}, {"field": "given", "title": "Given", "format": "$,.0f"}]}},
+    {"mark": {"type": "circle", "size": 160, "color": "#C8102E", "opacity": 1, "stroke": "#FFFFFF", "strokeWidth": 2},
+     "encoding": {"x": {"field": "given", "type": "quantitative"},
+                  "tooltip": [{"field": "server_label", "title": "Server"}, {"field": "given", "title": "Given", "format": "$,.0f"}, {"field": "above_normal", "title": "Above normal", "format": "$,.0f"}, {"field": "times_label", "title": "Ratio"}]}},
+    {"mark": {"type": "text", "align": "left", "dx": 12, "fontSize": 12, "fontWeight": "bold", "color": "#2B2B2B"},
+     "encoding": {"x": {"field": "given", "type": "quantitative"}, "text": {"field": "times_label"}}}
+  ]
+}

@@ -1,0 +1,85 @@
+# Declarative Automation Bundle (formerly "Databricks Asset Bundle") for the Applebee's fraud-detection pipeline.
+# One command deploys everything defined here: the schema, the Lakeflow pipeline and the orchestration job.
+#   databricks bundle validate            # check the configuration
+#   databricks bundle deploy -t dev       # deploy a personal development copy (1-week data sample)
+#   databricks bundle deploy -t prod      # deploy the production copy (all data)
+# Docs: https://docs.databricks.com/dev-tools/bundles/index.html
+bundle:
+  name: applebees_fraud_detection
+
+include:
+  - resources/jobs/*.yml
+  - resources/pipelines/*.yml
+
+# Only the code that runs on Databricks is uploaded; docs, tests and the Phase 1 notebooks stay in GitHub.
+sync:
+  exclude:
+    - legacy/**
+    - docs/**
+    - tests/**
+    - .github/**
+
+variables:
+  catalog:
+    description: Unity Catalog catalog for all tables.
+    default: workspace
+  schema:
+    description: Schema for all pipeline tables (dev mode adds a personal prefix automatically).
+  brand:
+    description: Brand code from the source folder (brand=<code>). Kept in every table so other brands can be onboarded.
+    default: rmh
+  raw_volume_path:
+    description: Unity Catalog volume where the raw POS files land.
+    default: /Volumes/workspace/applebees/raw
+  dims_path:
+    description: Folder with the brand's reference files (locations, employees, items, revenue centers). See docs/brand_contract.md.
+    default: ${var.raw_volume_path}/dimensions
+  facts_path:
+    description: Folder (or glob) with the brand's daily checks.json files that the pipeline ingests.
+  max_files_per_trigger:
+    description: Files per Auto Loader micro-batch. Each file is one large JSON document; small batches keep memory bounded.
+    default: "1"
+  notification_email:
+    description: Who gets an email when the job fails.
+    default: ${workspace.current_user.userName}
+  teammate:
+    # No default, so no personal e-mail is kept in Git. Set it in .databricks/bundle/<target>/variable-overrides.json
+    # (ignored by Git), e.g. {"teammate": "<e-mail>"}, or with --var="teammate=<e-mail>".
+    description: Teammate who can read the tables and run the production job.
+
+resources:
+  schemas:
+    applebees:
+      catalog_name: ${var.catalog}
+      name: ${var.schema}
+      comment: "Applebee's (RMH) fraud detection: Lakeflow pipeline tables (bronze, silver, gold) and decision tables."
+      grants:
+        - principal: ${var.teammate}
+          privileges: [USE_SCHEMA, SELECT]
+
+targets:
+  dev:
+    # Personal development copy: resources are prefixed with the developer's name, triggers are paused,
+    # and only one week of data is processed to save compute.
+    mode: development
+    default: true
+    workspace:
+      host: https://<your-workspace>.cloud.databricks.com
+    variables:
+      schema: applebees
+      facts_path: ${var.raw_volume_path}/facts/brand=${var.brand}/dt=2026-07-0[2-8]
+
+  prod:
+    # Production copy: all 115 days, file-arrival trigger active, one shared deployment.
+    mode: production
+    workspace:
+      host: https://<your-workspace>.cloud.databricks.com
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      schema: applebees_prod
+      facts_path: ${var.raw_volume_path}/facts/brand=${var.brand}
+    permissions:
+      - user_name: ${workspace.current_user.userName}
+        level: CAN_MANAGE
+      - user_name: ${var.teammate}
+        level: CAN_RUN

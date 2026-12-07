@@ -1,0 +1,45 @@
+# Continuous integration: every pull request and every push to main is checked automatically.
+#   1. Unit tests for the business rules (discount categories, risk scoring).
+#   2. `databricks bundle validate`: the jobs/pipeline YAML is valid for the dev and prod targets.
+# Repository secrets needed for step 2 (Settings → Secrets and variables → Actions):
+#   DATABRICKS_HOST  = https://<your-workspace>.cloud.databricks.com
+#   DATABRICKS_TOKEN = a Databricks personal access token (Settings → Developer → Access tokens)
+# Without them, step 2 is skipped with a notice instead of failing.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install pytest pandas numpy scikit-learn duckdb
+      - run: pytest -q
+
+  bundle-validate:
+    runs-on: ubuntu-latest
+    env:
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      # The teammate variable has no default (no personal e-mails in Git). Validation only needs a value, so CI uses
+      # the repository secret BUNDLE_VAR_TEAMMATE when it exists and a placeholder otherwise. Deploys never run here.
+      BUNDLE_VAR_teammate: ${{ secrets.BUNDLE_VAR_TEAMMATE || 'ci-validation@example.com' }}
+    steps:
+      - name: Skip when the Databricks secrets are not set
+        if: env.DATABRICKS_TOKEN == ''
+        run: echo "::notice::DATABRICKS_HOST / DATABRICKS_TOKEN secrets are not set, so bundle validate was skipped (docs/github_setup.md step 6)."
+      - uses: actions/checkout@v4
+        if: env.DATABRICKS_TOKEN != ''
+      - uses: databricks/setup-cli@main
+        if: env.DATABRICKS_TOKEN != ''
+      - run: databricks bundle validate -t dev
+        if: env.DATABRICKS_TOKEN != ''
+      - run: databricks bundle validate -t prod
+        if: env.DATABRICKS_TOKEN != ''
